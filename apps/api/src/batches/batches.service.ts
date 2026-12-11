@@ -199,12 +199,15 @@ export class BatchesService {
         where: { batchId: b.id, ...(q.search ? { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeRef: { contains: q.search, mode: 'insensitive' } }] } : {}) },
         orderBy: [{ employeeRef: 'asc' }, { id: 'asc' }], take: q.limit + 1, ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
         select: { id: true, employeeRef: true, fullName: true, department: true, nidLast4: true, consentStatus: true,
+          consentLinks: { where: { usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true } },
           certificates: { select: { level: true, issuerRaw: true, passingYear: true, documents: { select: { id: true } }, case: { select: { id: true, state: true, outcome: true, decidedAt: true } } } } },
       });
       return page(rows.map((s) => {
         const c = s.certificates[0];
         const outcome = c?.case ? customerVisibleOutcome(c.case.state as CaseState, c.case.outcome as Outcome | null) : null;
+        const link = s.consentLinks[0];
         return { id: s.id, employeeRef: s.employeeRef, fullName: s.fullName, department: s.department, nidLast4: s.nidLast4, consentStatus: s.consentStatus,
+          consentUrl: link ? `${this.cfg.webUrl}/c/${consentToken(this.cfg.consentLinkSecret, link.id)}` : null,
           certificate: c ? { level: c.level, issuer: c.issuerRaw, passingYear: c.passingYear, documents: c.documents.length } : null,
           caseId: c?.case?.id ?? null, status: outcome ? 'completed' : c?.case ? (c.case.state === 'AWAITING_CONSENT' ? 'awaiting_consent' : 'in_progress') : 'draft',
           outcome, decidedAt: outcome ? c?.case?.decidedAt : null };

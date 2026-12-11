@@ -8,10 +8,13 @@ import { ZodPipe } from '../common/zod.pipe';
 import { SingleFile } from '../common/upload';
 import { page } from '../common/actor';
 import { PrismaService } from '../prisma/prisma.service';
+import { FilesService } from '../infra/files.service';
+import { viewKey } from '../documents/intake';
 import { OpsService } from './ops.service';
 
 const queueSchema = cursorQuerySchema.extend({
   state: z.enum(CASE_STATES).optional(),
+  all: z.enum(['true', 'false']).optional(),
   orgId: z.string().uuid().optional(),
   issuerId: z.string().uuid().optional(),
   overdue: z.enum(['true', 'false']).optional(),
@@ -32,7 +35,7 @@ const evidenceSchema = z.object({ type: z.enum(['issuer_letter', 'issuer_email',
 @ApiBearerAuth()
 @Controller('ops')
 export class OpsController {
-  constructor(private readonly prisma: PrismaService, private readonly ops: OpsService) {}
+  constructor(private readonly prisma: PrismaService, private readonly ops: OpsService, private readonly files: FilesService) {}
 
   @Get('queue')
   @RequirePermissions('ops:queue')
@@ -40,7 +43,7 @@ export class OpsController {
     return this.prisma.relyn(async (tx) => {
       const items = await tx.verificationCase.findMany({
         where: {
-          state: q.state ?? { in: ['AI_CHECK', 'IN_REVIEW', 'ISSUER_PENDING', 'OUTCOME_PROPOSED'] },
+          state: q.state ?? (q.all === 'false' ? { in: ['AI_CHECK', 'IN_REVIEW', 'ISSUER_PENDING', 'OUTCOME_PROPOSED'] } : undefined),
           orgId: q.orgId,
           certificate: q.issuerId ? { issuerId: q.issuerId } : undefined,
           slaDueAt: q.overdue === 'true' ? { lte: new Date() } : undefined,
@@ -51,20 +54,38 @@ export class OpsController {
         ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
         select: {
           id: true, orgId: true, state: true, slaDueAt: true, outcome: true, proposedBy: true, updatedAt: true,
-          certificate: { select: { level: true, passingYear: true, issuerRaw: true, issuer: { select: { nameEn: true } }, subject: { select: { employeeRef: true, fullName: true, organization: { select: { name: true } } } },
+          certificate: { select: { level: true, passingYear: true, issuerRaw: true, issuer: { select: { nameEn: true } }, subject: { select: { employeeRef: true, fullName: true, nidLast4: true, organization: { select: { name: true } } } },
+            documents: { where: { scanStatus: 'clean', uploadedByType: { in: ['employee', 'hr_operator'] } }, orderBy: { uploadedAt: 'desc' }, take: 1, select: { mime: true, storageKey: true } },
             checks: { where: { type: 'ai_document' }, orderBy: { createdAt: 'desc' }, take: 1, select: { score: true, flags: true, status: true } } } },
         },
       });
       const counts = await tx.verificationCase.groupBy({ by: ['state'], _count: true, where: { state: { notIn: ['FINAL', 'CONSENT_REFUSED', 'WITHDRAWN'] } } });
       const overdue = await tx.verificationCase.count({ where: { state: { in: ['IN_REVIEW', 'ISSUER_PENDING', 'OUTCOME_PROPOSED'] }, slaDueAt: { lte: new Date() } } });
       const orgs = await tx.organization.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } });
-      return { ...page(items, q.limit), counts: Object.fromEntries(counts.map((c) => [c.state, c._count])), overdue, orgs };
+      const paged = page(items, q.limit);
+      return {
+        ...paged,
+        items: paged.items.map(({ certificate: { documents, ...cert }, ...rest }) => {
+          const doc = documents[0];
+          return {
+            ...rest,
+            certificate: cert,
+            previewUrl: doc ? this.files.signedUrl(viewKey(doc.storageKey, doc.mime)) : null,
+            previewMime: doc?.mime ?? null,
+          };
+        }),
+        counts: Object.fromEntries(counts.map((c) => [c.state, c._count])), overdue, orgs,
+      };
     });
   }
 
   @Get('cases/:id')
   @RequirePermissions('ops:queue')
   detail(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.ops.detail(u, id); }
+
+  @Post('cases/:id/ai-check')
+  @RequirePermissions('ops:propose')
+  runAiCheck(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.ops.runAiCheck(u, id); }
 
   @Post('cases/:id/clear')
   @RequirePermissions('ops:propose')

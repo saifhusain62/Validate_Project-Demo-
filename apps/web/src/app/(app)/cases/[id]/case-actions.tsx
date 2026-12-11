@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { REASON_CODES, PROPOSABLE_OUTCOMES } from '@validate/shared';
-import { opsApprove, opsClear, opsCreateRequest, opsEvidence, opsPropose, opsReupload, opsUpdateRequest } from '../../actions';
+import { opsAiCheck, opsApprove, opsClear, opsCreateRequest, opsEvidence, opsPropose, opsReupload, opsUpdateRequest } from '../../actions';
 import { ActionForm } from '@/components/forms/action-form';
 import { Card, Field, Input, Select, StatusBadge, SubmitButton, Textarea } from '@/components/ui';
 import { fmtDate, human } from '@/lib/format';
@@ -11,9 +11,19 @@ export function CaseActions({ c, issuers }: { c: CaseDetail; issuers: Array<{ id
   const [outcome, setOutcome] = useState<(typeof PROPOSABLE_OUTCOMES)[number]>('verified');
   const [flash, setFlash] = useState<{ ok: boolean; message?: string; error?: string } | null>(null);
   const onResult = (r: { ok: boolean; message?: string; error?: string }) => setFlash(r);
+  const hasCleanDoc = c.certificate.documents.some((d) => d.uploadedByType !== 'analyst' && d.scanStatus === 'clean');
   return (
     <div className="space-y-6">
       {flash && <div role={flash.ok ? 'status' : 'alert'} className={`rounded-xl p-4 text-sm ${flash.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>{flash.ok ? flash.message : flash.error}</div>}
+      {hasCleanDoc && (
+        <Card className="p-5">
+          <h2 className="mb-1 font-semibold">AI Document Check</h2>
+          <p className="mb-3 text-sm text-slate-600">Run or re-run the computer vision &amp; OCR risk check on the submitted certificate.</p>
+          <ActionForm action={opsAiCheck.bind(null, c.id)} onResult={onResult}>
+            <SubmitButton variant="outline">Run AI check now</SubmitButton>
+          </ActionForm>
+        </Card>
+      )}
       {c.state === 'IN_REVIEW' && (
         <Card className="p-5">
           <h2 className="mb-1 font-semibold">Review</h2>
@@ -54,30 +64,30 @@ export function CaseActions({ c, issuers }: { c: CaseDetail; issuers: Array<{ id
         </Card>
       )}
 
-      {c.state === 'ISSUER_PENDING' && (
+      {!['FINAL', 'OUTCOME_PROPOSED', 'CONSENT_REFUSED', 'WITHDRAWN'].includes(c.state) && (
         <Card className="p-5">
           <h2 className="mb-1 font-semibold">Propose outcome</h2>
-          <p className="mb-3 text-sm text-slate-600">A second analyst must approve it before the customer sees anything.</p>
+          <p className="mb-3 text-sm text-slate-600">Send this decision to a 2nd analyst for approval or cancellation.</p>
           <ActionForm action={opsPropose.bind(null, c.id)} className="space-y-3" onResult={onResult}>
             <Field label="Outcome"><Select name="outcome" value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}>{PROPOSABLE_OUTCOMES.map((o) => <option key={o} value={o}>{human(o)}</option>)}</Select></Field>
             <Field label="Reason code"><Select name="reason" key={outcome}>{Object.entries(REASON_CODES[outcome]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
-            <Field label="Note (required)"><Textarea name="note" required minLength={10} placeholder="Summarise the evidence for the second analyst" /></Field>
-            <SubmitButton>Propose</SubmitButton>
+            <Field label="Note (required)"><Textarea name="note" required minLength={10} placeholder="Summarise the check for the 2nd analyst" /></Field>
+            <SubmitButton>Propose → 2nd analyst</SubmitButton>
           </ActionForm>
         </Card>
       )}
 
       {c.state === 'OUTCOME_PROPOSED' && (
         <Card className="p-5">
-          <h2 className="mb-1 font-semibold">Second-analyst approval</h2>
+          <h2 className="mb-1 font-semibold">Second-analyst review (Proposed)</h2>
           {c.isMine ? (
-            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">You proposed this outcome. Four-eyes rule: a different analyst must approve or reject it.</p>
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Proposed — waiting for a 2nd analyst to approve or cancel this decision.</p>
           ) : (
             <ActionForm action={opsApprove.bind(null, c.id)} className="space-y-3" onResult={onResult}>
-              <Field label="Comment"><Textarea name="note" placeholder="Optional for approval; required in practice when rejecting" /></Field>
+              <Field label="Comment"><Textarea name="note" placeholder="Optional for approval; write a reason if cancelling" /></Field>
               <div className="flex gap-2">
                 <SubmitButton name="decision" value="approve">Approve</SubmitButton>
-                <SubmitButton name="decision" value="reject" variant="outline">Reject → back to review</SubmitButton>
+                <SubmitButton name="decision" value="reject" variant="outline">Cancel proposal</SubmitButton>
               </div>
             </ActionForm>
           )}

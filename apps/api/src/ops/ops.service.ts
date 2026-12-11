@@ -1,8 +1,8 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@validate/database';
-import { consentToken, consentTokenHash, JobProducer, QUEUES } from '@validate/core';
-import type { ObjectStorage } from '@validate/adapters';
+import { aad, consentToken, consentTokenHash, FieldCrypto, getSettings, JobProducer, QUEUES, signFileKey } from '@validate/core';
+import { HttpAiAdapter, MockAiAdapter, type ObjectStorage } from '@validate/adapters';
 import { CONSENT_LINK_TTL_DAYS } from '@validate/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -47,8 +47,14 @@ export class OpsService {
     private readonly workflow: WorkflowService,
     private readonly files: FilesService,
     private readonly jobs: JobProducer,
+    private readonly crypto: FieldCrypto,
     @Inject(STORAGE) private readonly storage: ObjectStorage,
   ) {}
+
+  private decryptSafely(blob: Uint8Array | null | undefined, context: string, fallback: string) {
+    if (!blob) return fallback;
+    try { return this.crypto.decrypt(blob, context); } catch { return fallback; }
+  }
 
   async detail(u: Principal, id: string) {
     return this.prisma.relyn(async (tx) => {
@@ -57,7 +63,7 @@ export class OpsService {
         include: {
           certificate: { include: {
             issuer: true,
-            subject: { select: { id: true, employeeRef: true, fullName: true, nameBn: true, department: true, nidLast4: true, consentStatus: true, consentAt: true, consentVersion: true, orgId: true, organization: { select: { name: true } }, batch: { select: { name: true } } } },
+            subject: { select: { id: true, employeeRef: true, fullName: true, nameBn: true, department: true, nidLast4: true, nidEnc: true, dobEnc: true, consentStatus: true, consentAt: true, consentVersion: true, orgId: true, organization: { select: { name: true } }, batch: { select: { name: true } } } },
             documents: { orderBy: { uploadedAt: 'desc' } },
             checks: { orderBy: { createdAt: 'desc' } },
           } },
@@ -74,16 +80,69 @@ export class OpsService {
         where: { entityId: { in: [c.id, c.certificateId, c.certificate.subject.id, ...c.certificate.documents.map((d) => d.id)] } },
         orderBy: { id: 'asc' }, take: 300, select: { id: true, createdAt: true, actorType: true, actorId: true, action: true, before: true, after: true, reason: true },
       });
+      const { nidEnc, dobEnc, ...subjectPublic } = c.certificate.subject;
+      const nid = this.decryptSafely(nidEnc, aad.nid(c.certificate.subject.orgId), `••••${subjectPublic.nidLast4}`);
+      const dateOfBirth = this.decryptSafely(dobEnc, aad.dob(c.certificate.subject.orgId), '');
       return {
         ...c,
         proposedByName: users.find((x) => x.id === c.proposedBy)?.name ?? null,
         approvedByName: users.find((x) => x.id === c.approvedBy)?.name ?? null,
-        certificate: { ...c.certificate, documents: c.certificate.documents.map((d) => ({ ...d, viewUrl: d.scanStatus === 'clean' ? this.files.signedUrl(viewKey(d.storageKey, d.mime)) : null })) },
+        certificate: { ...c.certificate, subject: { ...subjectPublic, nid, dateOfBirth }, documents: c.certificate.documents.map((d) => ({ ...d, viewUrl: d.scanStatus === 'clean' ? this.files.signedUrl(viewKey(d.storageKey, d.mime)) : null })) },
         evidence: c.evidence.map((e) => ({ ...e, addedByName: users.find((x) => x.id === e.addedBy)?.name ?? null, viewUrl: e.document && e.document.scanStatus !== 'infected' ? this.files.signedUrl(viewKey(e.document.storageKey, e.document.mime)) : null })),
         reports: c.reports.map((r) => ({ id: r.id, version: r.version, generatedAt: r.generatedAt, supersededAt: r.supersededAt, verifyToken: r.verifyToken, url: this.files.signedUrl(r.pdfKey) })),
         timeline: timeline.map((t) => ({ ...t, id: t.id.toString() })),
         isMine: c.proposedBy === u.userId,
       };
+    });
+  }
+
+  /** Manually run (or re-run) the AI document risk check for a case. */
+  async runAiCheck(u: Principal, id: string) {
+    const c = await this.prisma.relyn((tx) => tx.verificationCase.findUnique({
+      where: { id },
+      include: { certificate: { include: { documents: { where: { scanStatus: 'clean', uploadedByType: { in: ['employee', 'hr_operator'] } }, orderBy: { uploadedAt: 'desc' }, take: 1 } } } },
+    }));
+    if (!c) throw new NotFoundException();
+    const doc = c.certificate.documents[0];
+    if (!doc) throw new BadRequestException('No clean certificate document uploaded yet');
+
+    const fileUrlSecret = process.env.FILE_URL_SECRET;
+    if (!fileUrlSecret) throw new BadRequestException('FILE_URL_SECRET is not configured');
+    const aiBase = process.env.AI_FILE_BASE_URL ?? 'http://host.docker.internal:4000';
+    const fileUrl = `${aiBase}/v1/files/${signFileKey(fileUrlSecret, doc.storageKey)}`;
+
+    const ai = process.env.AI_SERVICE_URL && process.env.AI_SERVICE_TOKEN
+      ? new HttpAiAdapter(process.env.AI_SERVICE_URL, process.env.AI_SERVICE_TOKEN)
+      : new MockAiAdapter();
+    const r = await ai.analyse({ storageKey: doc.storageKey, fileUrl });
+
+    return this.prisma.relyn(async (tx) => {
+      const settings = await getSettings(tx);
+      const flags = new Set(r.flags);
+      const patterns = await tx.fraudPattern.findMany({ where: { active: true, type: 'template_hash' } });
+      if (patterns.some((p) => (p.data as Record<string, unknown>).sha256 === doc.sha256)) flags.add('known_forged_template');
+      const dupes = await tx.document.count({ where: { sha256: doc.sha256, certificate: { subjectId: { not: c.certificate.subjectId } } } });
+      if (dupes > 0) flags.add('duplicate_document');
+
+      const flagged = flags.has('known_forged_template') || flags.has('duplicate_document') || r.score >= settings.aiReviewThreshold;
+      const status = r.quality === 'low' ? 'error' : flagged ? 'flagged' : 'passed';
+      const check = await tx.check.create({
+        data: {
+          orgId: c.orgId, certificateId: c.certificateId, type: 'ai_document', status,
+          score: r.quality === 'low' ? null : r.score, flags: [...flags],
+          provider: r.provider, modelVersion: r.modelVersion, isMock: r.isMock,
+          idempotencyKey: `ai:manual:${doc.id}:${Date.now()}`, completedAt: new Date(),
+        },
+      });
+      await this.audit.record(tx, {
+        orgId: c.orgId, ...actorOf(u), action: 'check.ai_manual_run', entityType: 'check', entityId: check.id,
+        after: { status: check.status, score: check.score, flags: check.flags, modelVersion: check.modelVersion, isMock: check.isMock },
+        reason: 'manual analyst AI check',
+      });
+      if (c.state === 'AI_CHECK' && r.quality !== 'low') {
+        await this.workflow.transition(tx, { caseId: c.id, to: flagged ? 'IN_REVIEW' : 'ISSUER_PENDING', actor: workflowActor(u), reason: `manual AI check (${check.status})` });
+      }
+      return check;
     });
   }
 
@@ -236,7 +295,35 @@ export class OpsService {
   }
 
   async propose(u: Principal, id: string, p: { outcome: 'verified' | 'not_genuine' | 'unable_to_verify'; reason: string; note: string }) {
-    return this.prisma.relyn((tx) => this.workflow.transition(tx, { caseId: id, to: 'OUTCOME_PROPOSED', actor: workflowActor(u), proposal: p }));
+    return this.prisma.relyn(async (tx) => {
+      const c = await tx.verificationCase.findUnique({ where: { id } });
+      if (!c) throw new NotFoundException();
+      if (['FINAL', 'OUTCOME_PROPOSED', 'CONSENT_REFUSED', 'WITHDRAWN'].includes(c.state)) {
+        throw new BadRequestException(`Cannot propose outcome while case is ${c.state}`);
+      }
+      const updated = await tx.verificationCase.update({
+        where: { id },
+        data: {
+          state: 'OUTCOME_PROPOSED',
+          outcome: p.outcome,
+          outcomeReason: p.reason,
+          outcomeNote: p.note,
+          proposedBy: u.userId,
+          version: { increment: 1 },
+        },
+      });
+      await this.audit.record(tx, {
+        orgId: c.orgId,
+        ...actorOf(u),
+        action: 'case.outcome_proposed',
+        entityType: 'verification_case',
+        entityId: c.id,
+        before: { state: c.state, outcome: c.outcome },
+        after: { state: 'OUTCOME_PROPOSED', outcome: p.outcome, outcomeReason: p.reason },
+        reason: p.note,
+      });
+      return updated;
+    });
   }
 
   async approve(u: Principal, id: string, approve: boolean, note?: string) {

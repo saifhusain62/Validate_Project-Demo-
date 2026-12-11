@@ -8,7 +8,7 @@ import { BatchActions } from './batch-actions';
 interface Issue { row: number; field: string; code: string; message: string }
 interface Validation { fileName: string; uploadedAt: string; totalRows: number; validRows: number; errorRows: number; warningRows: number; errors: Issue[]; warnings: Issue[] }
 interface Batch { id: string; name: string; status: string; subjects: number; cases: number; byState: Record<string, number>; byOutcome: Record<string, number>; overdue: number; validation: Validation | null; createdAt: string; submittedAt: string | null }
-interface Subject { id: string; employeeRef: string; fullName: string; department: string | null; nidLast4: string; consentStatus: string; certificate: { level: string; issuer: string; passingYear: number; documents: number } | null; status: string; outcome: string | null }
+interface Subject { id: string; employeeRef: string; fullName: string; department: string | null; nidLast4: string; consentStatus: string; consentUrl: string | null; certificate: { level: string; issuer: string; passingYear: number; documents: number } | null; status: string; outcome: string | null }
 
 export default async function BatchPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ search?: string }> }) {
   const { id } = await params;
@@ -73,7 +73,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
           <form className="flex gap-2"><input name="search" defaultValue={search} placeholder="Search name or ID" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm" /></form>
         } />
         <div className="mt-3">
-          <Table head={['Employee ID', 'Name', 'NID', 'Certificate', 'Scan', 'Consent', 'Status', 'Outcome']} empty="Upload a staff list to add employees.">
+          <Table head={['Employee ID', 'Name', 'NID', 'Certificate', 'Scan', 'Consent', 'Submit link', 'Status', 'Outcome']} empty="Upload a staff list to add employees.">
             {subjects.items.map((s) => (
               <tr key={s.id} className="hover:bg-slate-50">
                 <Td className="font-mono text-xs">{s.employeeRef}</Td>
@@ -82,6 +82,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
                 <Td className="text-xs">{s.certificate ? <>{s.certificate.level} · {s.certificate.passingYear}<p className="text-slate-500">{s.certificate.issuer}</p></> : '—'}</Td>
                 <Td>{s.certificate?.documents ? <Badge tone="green">uploaded</Badge> : <Badge>none</Badge>}</Td>
                 <Td><StatusBadge value={s.consentStatus} /></Td>
+                <Td>{s.consentUrl ? <a href={s.consentUrl} target="_blank" rel="noopener" className="text-xs font-medium text-brand-600 hover:underline">Submit link ↗</a> : <span className="text-xs text-slate-400">—</span>}</Td>
                 <Td><StatusBadge value={s.status} /></Td>
                 <Td><StatusBadge value={s.outcome} /></Td>
               </tr>

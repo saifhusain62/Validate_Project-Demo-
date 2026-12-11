@@ -5,6 +5,7 @@ numpy>=1.26,<2.2
 opencv-python-headless==4.10.0.84
 pillow==11.0.0
 pypdfium2==4.30.0
+pytesseract==0.3.13
 # Heavy, installed in the Docker image (Sprint 2):
 # paddleocr==2.9.1
 # paddlepaddle==2.6.2

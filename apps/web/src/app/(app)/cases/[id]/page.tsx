@@ -11,7 +11,7 @@ export interface CaseDetail {
   proposedBy: string | null; proposedByName: string | null; approvedByName: string | null; isMine: boolean;
   certificate: { id: string; level: string; issuerRaw: string; issuerId: string | null; rollNo: string | null; registrationNo: string | null; passingYear: number; result: string | null; degreeName: string | null;
     issuer: { id: string; nameEn: string; channel: string; feeBdt: number; avgResponseDays: number; contact: string | null } | null;
-    subject: { id: string; employeeRef: string; fullName: string; nameBn: string | null; department: string | null; nidLast4: string; consentStatus: string; consentAt: string | null; consentVersion: string | null; organization: { name: string }; batch: { name: string } };
+    subject: { id: string; employeeRef: string; fullName: string; nameBn: string | null; department: string | null; nidLast4: string; nid: string; dateOfBirth?: string; consentStatus: string; consentAt: string | null; consentVersion: string | null; organization: { name: string }; batch: { name: string } };
     documents: Array<{ id: string; mime: string; pages: number; sizeBytes: number; sha256: string; scanStatus: string; uploadedByType: string; uploadedAt: string; viewUrl: string | null }>;
     checks: Array<{ id: string; type: string; status: string; score: number | null; flags: string[]; provider: string; providerRef: string | null; modelVersion: string | null; isMock: boolean; costBdt: number; createdAt: string }> };
   issuerRequests: Array<{ id: string; channel: string; status: string; sentAt: string | null; responseAt: string | null; result: string | null; issuerReference: string | null; feePaidBdt: number; paymentRef: string | null; followUpCount: number; nextFollowUpAt: string | null; note: string | null; issuer: { nameEn: string; feeBdt: number } }>;
@@ -27,7 +27,7 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
   const doc = c.certificate.documents.find((d) => d.uploadedByType !== 'analyst');
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <PageHeader title={s.fullName} subtitle={<span className="flex flex-wrap items-center gap-2"><StatusBadge value={c.state} /> {s.organization.name} · {s.batch.name} · ID {s.employeeRef} · NID ••••{s.nidLast4} · SLA {fmtDate(c.slaDueAt, true)}</span>}
+      <PageHeader title={s.fullName} subtitle={<span className="flex flex-wrap items-center gap-2"><StatusBadge value={c.state} /> {s.organization.name} · {s.batch.name} · ID {s.employeeRef} · NID <span className="font-mono font-semibold text-slate-800">{s.nid}</span> · SLA {fmtDate(c.slaDueAt, true)}</span>}
         actions={<Link href="/cases" className="text-sm text-brand-600">← Queue</Link>} />
 
       <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
@@ -79,8 +79,10 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
 
         <div className="space-y-6">
           <Card className="p-5 text-sm">
-            <h2 className="mb-3 font-semibold">Certificate (claimed)</h2>
+            <h2 className="mb-3 font-semibold">Employee &amp; Certificate (claimed)</h2>
             <dl className="grid grid-cols-2 gap-y-2">
+              <dt className="text-slate-500">Full NID</dt><dd className="font-mono font-medium">{s.nid}</dd>
+              {s.dateOfBirth && <><dt className="text-slate-500">Date of birth</dt><dd>{s.dateOfBirth}</dd></>}
               <dt className="text-slate-500">Level</dt><dd>{c.certificate.level}</dd>
               <dt className="text-slate-500">Issuer</dt><dd>{c.certificate.issuer?.nameEn ?? <span className="text-amber-700">{c.certificate.issuerRaw} — not in directory</span>}</dd>
               <dt className="text-slate-500">Roll / Reg.</dt><dd>{[c.certificate.rollNo, c.certificate.registrationNo].filter(Boolean).join(' / ') || '—'}</dd>

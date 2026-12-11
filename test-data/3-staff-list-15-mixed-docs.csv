@@ -1,0 +1,16 @@
+employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+T-2001,Ariful Islam,,1994-03-14,1994261045123,01711002001,,Engineering,bachelor,University of Dhaka,DU-44102,,2016,CGPA 3.72
+T-2002,Maliha Tabassum,,1996-07-22,1996261045124,01711002002,,Finance,master,North South University,NSU-88210,,2020,CGPA 3.85
+T-2003,Rafiqul Hasan,,1992-11-05,1992261045125,01711002003,,Operations,HSC,Dhaka Board,DH-119204,,2010,GPA 5.00
+T-2004,Sabina Yasmin,,1995-01-19,1995261045126,01711002004,,Audit,professional,ICAB,ICAB-3091,,2021,Passed
+T-2005,Kamrul Chowdhury,,1993-09-30,1993261045127,01711002005,,IT,bachelor,BUET,BUET-110402,,2016,CGPA 3.64
+T-2006,Farzana Akter,,1997-04-12,1997261045128,01711002006,,HR,master,BRAC University,BRAC-55120,,2021,CGPA 3.90
+T-2007,Mehedi Hasan,,1991-08-08,1991261045129,01711002007,,Credit,SSC,Rajshahi Board,RAJ-66219,,2007,GPA 4.88
+T-2008,Tasnima Rahman,,1998-02-25,1998261045130,01711002008,,Compliance,diploma,Bangladesh Technical Education Board,BTEB-9941,,2018,First Class
+T-2009,Sajidul Karim,,1994-12-03,1994261045131,01711002009,,Treasury,bachelor,University of Chittagong,CU-77123,,2017,CGPA 3.55
+T-2010,Nabila Sultana,,1996-05-17,1996261045132,01711002010,,Risk,master,Jahangirnagar University,JU-44901,,2020,CGPA 3.78
+T-2011,Imran Hossain,,1993-06-21,1993261045133,01711002011,,Banking,professional,IBB,IBB-22014,,2019,JAIBB Passed
+T-2012,Roksana Parvin,,1995-10-09,1995261045134,01711002012,,Legal,bachelor,National University,NU-55812,,2017,Second Class
+T-2013,Ashraful Alam,,1992-03-28,1992261045135,01711002013,,IT,bachelor,NSU,NSU-33109,,2015,CGPA 3.42
+T-2014,humayra Kabir,,1997-11-14,1997261045136,01711002014,,Operations,HSC,Cumilla Board,CUM-88120,,2015,GPA 5.00
+T-2015,Tariqul Islam,,1990-01-05,1990261045137,01711002015,,Management,master,University of Dhaka,DU-10294,,2014,CGPA 3.80

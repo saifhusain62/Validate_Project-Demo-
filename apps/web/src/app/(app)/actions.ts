@@ -103,6 +103,10 @@ export async function markInvoicePaid(id: string, _: unknown, f: FormData): Prom
 
 // ------------------------------------------------------------ analyst ops
 const opsPath = (id: string) => `/cases/${id}`;
+export async function opsAiCheck(id: string): Promise<ActionResult> {
+  const r = await act(() => apiJson(`/v1/ops/cases/${id}/ai-check`, 'POST'), 'AI check completed.');
+  revalidatePath(opsPath(id)); revalidatePath('/cases'); return r;
+}
 export async function opsClear(id: string, _: unknown, f: FormData): Promise<ActionResult> {
   const r = await act(() => apiJson(`/v1/ops/cases/${id}/clear`, 'POST', { note: str(f, 'note') }), 'Cleared — case moved to issuer verification.');
   revalidatePath(opsPath(id)); return r;
