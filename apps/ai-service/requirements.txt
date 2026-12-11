@@ -1,0 +1,11 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+numpy>=1.26,<2.2
+opencv-python-headless==4.10.0.84
+pillow==11.0.0
+pypdfium2==4.30.0
+# Heavy, installed in the Docker image (Sprint 2):
+# paddleocr==2.9.1
+# paddlepaddle==2.6.2
+# torch, scikit-learn  (tamper classifier, Sprint 2/5)

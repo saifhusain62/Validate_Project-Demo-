@@ -1,0 +1,16 @@
+node_modules
+dist
+.next
+.turbo
+.env
+.env.*
+!.env.example
+coverage
+__pycache__
+*.pyc
+.venv
+storage/
+.storage/
+e2e/.totp.json
+.totp.json
+apps/api/openapi.json

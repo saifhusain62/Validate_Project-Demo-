@@ -1,0 +1,24 @@
+﻿employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+M-101,Rahim Uddin,রহিম উদ্দিন,1990-05-14,1990514201,01711000101,rahim.test@example.com,Retail Banking,SSC,Dhaka Board,112233,DHA-2006-101,2006,5.00
+M-102,Fatema Begum,ফাতেমা বেগম,1992-11-02,1992110234,01811000102,,Treasury,HSC,"Board of Intermediate and Secondary Education, Rajshahi",223344,RAJ-2010-102,2010,4.83
+M-103,Karim Hossain,করিম হোসেন,1989-03-21,1989031111,01911000103,,Credit,bachelor,University of Dhaka,DU-4431,2007-118-443,2012,3.45
+M-104,Sumon Ahmed,সুমন আহমেদ,1993-07-09,1993070000,01611000104,,IT,bachelor,BUET,1505044,,2015,3.62
+M-105,Nusrat Jahan,নুসরাত জাহান,09/12/1994,1994120998877,+8801511000105,,HR,master,North South University,1721458030,,2019,3.71
+M-106,Tanvir Rahman,তানভীর রহমান,1991-01-30,1991013012,017-1100-0106,tanvir@@mail,Operations,HSC,Chittagong Board,334455,CTG-2009-106,2009,4.50
+M-107,Shirin Akter,শিরিন আক্তার,1995-04-18,19950418765432109,01311000107,,Compliance,bachelor,National University,NU-77812,,2017,3.10
+M-108,Mahmudul Hasan,মাহমুদুল হাসান,1988-08-08,1988080866,01411000108,,Finance,professional,Institute of Chartered Accountants of Bangladesh,ICAB-5521,,2016,Passed
+M-109,Rokeya Sultana,রোকেয়া সুলতানা,1996-02-27,1996022712,01711000109,,Branch,bachelor,Dhaka Univercity,DU-9981,,2018,3.30
+M-110,Jahid Islam,জাহিদ ইসলাম,1990-10-10,1990101034,01711000110,,Audit,diploma,Imaginary Institute of Nowhere,IIN-12,,2011,3.00
+M-111,Sadia Afrin,সাদিয়া আফরিন,1997-06-05,1997060556,01711000111,,Marketing,bachelor,BRAC University,19104055,,2020,3.55
+M-112,Arif Chowdhury,আরিফ চৌধুরী,1987-12-12,1987121278,01711000112,,Treasury,professional,IBB,JAIBB-3310,,2014,Passed
+M-113,Bad NID Length,,1990-01-01,12345,01711000113,,IT,SSC,Dhaka Board,1,,2006,5.00
+M-114,Bad Mobile,,1990-01-01,1990010114,01211000114,,IT,SSC,Dhaka Board,2,,2006,5.00
+M-115,Future Passing Year,,1990-01-01,1990010115,01711000115,,IT,HSC,Dhaka Board,3,,2031,5.00
+M-116,Wrong Level,,1990-01-01,1990010116,01711000116,,IT,PhD,University of Dhaka,4,,2015,3.5
+M-117,,,1990-01-01,1990010117,01711000117,,IT,SSC,Dhaka Board,5,,2006,5.00
+M-118,Born In Future,,2035-01-01,1990010118,01711000118,,IT,SSC,Dhaka Board,6,,2006,5.00
+M-119,Duplicate Employee ID A,,1990-01-01,1990010119,01711000119,,IT,SSC,Dhaka Board,7,,2006,5.00
+M-119,Duplicate Employee ID B,,1990-01-01,1990010120,01711000120,,IT,SSC,Dhaka Board,8,,2006,5.00
+M-121,Duplicate NID A,,1990-01-01,1990010199,01711000121,,IT,SSC,Dhaka Board,9,,2006,5.00
+M-122,Duplicate NID B,,1990-01-01,1990010199,01711000122,,IT,SSC,Dhaka Board,10,,2006,5.00
+M-123,Bad Date Format,,1990/13/45,1990010123,01711000123,,IT,SSC,Dhaka Board,11,,2006,5.00

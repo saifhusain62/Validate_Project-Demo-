@@ -1,0 +1,575 @@
+// =====================================================================
+// VALIDATE — data model (MVP build plan, "Data model")
+// 16 core tables + fraud_patterns (sprint 4).
+// Every customer-owned row carries org_id and is read through a tenant guard
+// AND Postgres Row Level Security (prisma/sql/rls.sql).
+// NID, date of birth and phone are encrypted at field level (*_enc) with a
+// key held outside the database. nid_last4 is the only plain NID fragment.
+// =====================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  // Pure-JS query engine via the `pg` driver: no native engine binary to download.
+  engineType      = "client"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_MIGRATION_URL")
+}
+
+// ------------------------------ Enums ---------------------------------
+
+enum OrgType {
+  bank
+  nbfi
+  corporate
+}
+
+enum OrgStatus {
+  active
+  suspended
+  closed
+}
+
+enum Role {
+  ORG_ADMIN
+  HR_OPERATOR
+  AUDITOR
+  ANALYST
+  RELYN_ADMIN
+}
+
+enum UserStatus {
+  invited
+  active
+  deactivated
+}
+
+enum BatchStatus {
+  draft
+  consenting
+  processing
+  completed
+}
+
+enum ConsentStatus {
+  pending
+  given
+  refused
+  withdrawn
+  expired
+}
+
+enum CertificateLevel {
+  SSC
+  HSC
+  diploma
+  bachelor
+  master
+  professional
+}
+
+enum UploaderType {
+  hr_operator
+  employee
+  analyst
+}
+
+enum CheckType {
+  ai_document
+  identity
+  issuer
+}
+
+enum CheckStatus {
+  pending
+  passed
+  flagged
+  failed
+  cleared   // flagged, then cleared by an analyst in review
+  error
+}
+
+/// Mirrors packages/shared/src/workflow.ts
+enum CaseState {
+  CREATED
+  AWAITING_CONSENT
+  AI_CHECK
+  IDENTITY_CHECK
+  IN_REVIEW
+  ISSUER_PENDING
+  OUTCOME_PROPOSED
+  FINAL
+  CONSENT_REFUSED
+  WITHDRAWN
+}
+
+enum Outcome {
+  verified
+  not_genuine
+  unable_to_verify
+  consent_refused
+  withdrawn
+}
+
+enum IssuerType {
+  education_board
+  public_university
+  private_university
+  professional_body
+  foreign
+  other
+}
+
+enum IssuerChannel {
+  eapostille
+  email
+  portal
+  letter
+  visit
+}
+
+enum IssuerRequestStatus {
+  draft
+  sent
+  responded
+  overdue
+  closed
+}
+
+enum EvidenceType {
+  issuer_letter
+  issuer_email
+  portal_screenshot
+  eapostille_record
+  note
+}
+
+enum ActorType {
+  user
+  employee
+  system
+  provider
+}
+
+enum InvoiceStatus {
+  draft
+  issued
+  paid
+  void
+}
+
+// ---------------------------- Tenancy ---------------------------------
+
+model Organization {
+  id               String    @id @default(uuid()) @db.Uuid
+  name             String
+  type             OrgType
+  plan             String    @default("standard")
+  pricePerCheckBdt  Int      @map("price_per_check_bdt")
+  status           OrgStatus @default(active)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  users    User[]
+  batches  Batch[]
+  subjects Subject[]
+  usage    UsageRecord[]
+  invoices Invoice[]
+
+  @@map("organizations")
+}
+
+model User {
+  id         String     @id @default(uuid()) @db.Uuid
+  authUserId String     @unique @map("auth_user_id") // identity-provider subject
+  orgId      String?    @map("org_id") @db.Uuid      // null for Relyn staff
+  role       Role
+  name       String
+  email      String
+  phone      String?
+  status     UserStatus @default(invited)
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+
+  organization Organization? @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, email])
+  @@index([orgId, role])
+  @@map("users")
+}
+
+// ----------------------- Batches and subjects -------------------------
+
+model Batch {
+  id         String      @id @default(uuid()) @db.Uuid
+  orgId      String      @map("org_id") @db.Uuid
+  name       String
+  createdBy  String      @map("created_by") @db.Uuid
+  status     BatchStatus @default(draft)
+  targetDate DateTime?   @map("target_date") @db.Date
+  /// Row-level validation report: counts + [{row, field, code, message}] — never raw personal data
+  validation Json?
+  submittedAt DateTime?  @map("submitted_at")
+  createdAt  DateTime    @default(now()) @map("created_at")
+  updatedAt  DateTime    @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  subjects     Subject[]
+
+  @@index([orgId, createdAt])
+  @@map("batches")
+}
+
+/// The employee being verified
+model Subject {
+  id             String        @id @default(uuid()) @db.Uuid
+  orgId          String        @map("org_id") @db.Uuid
+  batchId        String        @map("batch_id") @db.Uuid
+  employeeRef    String        @map("employee_ref")
+  fullName       String        @map("full_name")
+  nameBn         String?       @map("name_bn")
+  dobEnc         Bytes         @map("dob_enc")
+  nidEnc         Bytes         @map("nid_enc")
+  nidLast4       String        @map("nid_last4") @db.Char(4)
+  /// HMAC blind index for duplicate-NID detection without decrypting
+  nidHash        String        @map("nid_hash")
+  phoneEnc       Bytes         @map("phone_enc")
+  email          String?
+  department     String?
+  consentStatus  ConsentStatus @default(pending) @map("consent_status")
+  consentAt      DateTime?     @map("consent_at")
+  consentVersion String?       @map("consent_version")
+  consentIpHash  String?       @map("consent_ip_hash")
+  consentUserAgent String?     @map("consent_user_agent")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  organization Organization  @relation(fields: [orgId], references: [id])
+  batch        Batch         @relation(fields: [batchId], references: [id])
+  consentLinks ConsentLink[]
+  certificates Certificate[]
+
+  @@unique([batchId, employeeRef])
+  @@index([orgId, nidHash])
+  @@map("subjects")
+}
+
+model ConsentLink {
+  id        String    @id @default(uuid()) @db.Uuid
+  orgId     String    @map("org_id") @db.Uuid
+  subjectId String    @map("subject_id") @db.Uuid
+  /// Only the SHA-256 of the token is stored
+  tokenHash String    @unique @map("token_hash")
+  /// consent = first link; reupload = analyst asked for a new scan
+  purpose        String    @default("consent")
+  expiresAt      DateTime  @map("expires_at") // 7 days
+  usedAt         DateTime? @map("used_at")
+  remindersSent  Int       @default(0) @map("reminders_sent")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  subject Subject @relation(fields: [subjectId], references: [id])
+
+  @@index([orgId, subjectId])
+  @@map("consent_links")
+}
+
+// ------------------- Certificates, documents, checks ------------------
+
+model Certificate {
+  id             String           @id @default(uuid()) @db.Uuid
+  orgId          String           @map("org_id") @db.Uuid
+  subjectId      String           @map("subject_id") @db.Uuid
+  level          CertificateLevel
+  issuerId       String?          @map("issuer_id") @db.Uuid // null = unmatched issuer, flagged
+  issuerRaw      String           @map("issuer_raw")         // what HR typed
+  rollNo         String?          @map("roll_no")
+  registrationNo String?          @map("registration_no")
+  passingYear    Int              @map("passing_year")
+  result         String?
+  degreeName     String?          @map("degree_name")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  subject   Subject            @relation(fields: [subjectId], references: [id])
+  issuer    Issuer?            @relation(fields: [issuerId], references: [id])
+  documents Document[]
+  checks    Check[]
+  case      VerificationCase?
+
+  @@index([orgId, subjectId])
+  @@index([issuerId, rollNo, passingYear])
+  @@map("certificates")
+}
+
+/// Files never change: a new upload is a new row.
+model Document {
+  id             String       @id @default(uuid()) @db.Uuid
+  orgId          String       @map("org_id") @db.Uuid
+  certificateId  String       @map("certificate_id") @db.Uuid
+  storageKey     String       @unique @map("storage_key")
+  sha256         String
+  mime           String
+  pages          Int          @default(1)
+  sizeBytes      Int          @map("size_bytes")
+  scanStatus     String       @default("pending") @map("scan_status") // pending | clean | infected | purged
+  uploadedByType UploaderType @map("uploaded_by_type")
+  uploadedById   String       @map("uploaded_by_id") @db.Uuid
+  uploadedAt     DateTime     @default(now()) @map("uploaded_at")
+
+  certificate Certificate @relation(fields: [certificateId], references: [id])
+  evidence    Evidence[]
+
+  @@index([orgId, certificateId])
+  @@index([sha256])
+  @@map("documents")
+}
+
+/// One row per automated or manual check
+model Check {
+  id            String      @id @default(uuid()) @db.Uuid
+  orgId         String      @map("org_id") @db.Uuid
+  certificateId String      @map("certificate_id") @db.Uuid
+  type          CheckType
+  status        CheckStatus @default(pending)
+  score         Int?        // AI: 0-100; identity: similarity x100
+  flags         Json        @default("[]")
+  provider      String      // "relyn-ai", "mock-kyc", "porichoy", "analyst", ...
+  providerRef   String?     @map("provider_ref")
+  modelVersion  String?     @map("model_version")
+  /// true when produced by a mock adapter — never shown as an official result
+  isMock        Boolean     @default(false) @map("is_mock")
+  costBdt       Int         @default(0) @map("cost_bdt")
+  /// Same job retried → same key → no duplicate row
+  idempotencyKey String     @unique @map("idempotency_key")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  completedAt   DateTime?   @map("completed_at")
+
+  certificate Certificate @relation(fields: [certificateId], references: [id])
+
+  @@index([orgId, certificateId, type])
+  @@map("checks")
+}
+
+// ------------------------- Verification cases -------------------------
+
+model VerificationCase {
+  id                String    @id @default(uuid()) @db.Uuid
+  orgId             String    @map("org_id") @db.Uuid
+  certificateId     String    @unique @map("certificate_id") @db.Uuid
+  state             CaseState @default(CREATED)
+  /// Proposed outcome until FINAL; hidden from the customer before approval
+  outcome           Outcome?
+  outcomeReason     String?   @map("outcome_reason")
+  outcomeNote       String?   @map("outcome_note")
+  proposedBy        String?   @map("proposed_by") @db.Uuid
+  approvedBy        String?   @map("approved_by") @db.Uuid
+  assignedAnalystId String?   @map("assigned_analyst_id") @db.Uuid
+  slaDueAt          DateTime? @map("sla_due_at")
+  decidedAt         DateTime? @map("decided_at")
+  /// Optimistic lock — every transition increments it
+  version           Int       @default(0)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  certificate    Certificate     @relation(fields: [certificateId], references: [id])
+  issuerRequests IssuerRequest[]
+  evidence       Evidence[]
+  reports        Report[]
+
+  @@index([orgId, state])
+  @@index([state, slaDueAt])
+  @@index([assignedAnalystId, state])
+  @@map("verification_cases")
+}
+
+// ------------------------------ Issuers -------------------------------
+
+/// Directory analysts maintain (global, not tenant-owned)
+model Issuer {
+  id              String        @id @default(uuid()) @db.Uuid
+  nameEn          String        @unique @map("name_en")
+  nameBn          String?       @map("name_bn")
+  /// Short names used for fuzzy matching, e.g. ["Dhaka Board", "DU"]
+  aliases         String[]      @default([])
+  type            IssuerType
+  channel         IssuerChannel
+  contact         String?
+  feeBdt          Int           @default(0) @map("fee_bdt")
+  avgResponseDays Int           @default(14) @map("avg_response_days")
+  active          Boolean       @default(true)
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  certificates Certificate[]
+  requests     IssuerRequest[]
+
+  @@map("issuers")
+}
+
+/// Each contact with an issuer
+model IssuerRequest {
+  id              String              @id @default(uuid()) @db.Uuid
+  orgId           String              @map("org_id") @db.Uuid
+  caseId          String              @map("case_id") @db.Uuid
+  issuerId        String              @map("issuer_id") @db.Uuid
+  channel         IssuerChannel
+  status          IssuerRequestStatus @default(draft)
+  sentAt          DateTime?           @map("sent_at")
+  sentBy          String?             @map("sent_by") @db.Uuid
+  feePaidBdt      Int                 @default(0) @map("fee_paid_bdt")
+  paymentRef      String?             @map("payment_ref")
+  issuerReference String?             @map("issuer_reference")
+  /// confirmed | not_found | mismatch — recorded when the issuer replies
+  result          String?
+  note            String?
+  responseAt      DateTime?           @map("response_at")
+  followUpCount   Int                 @default(0) @map("follow_up_count")
+  nextFollowUpAt  DateTime?           @map("next_follow_up_at")
+  createdAt       DateTime            @default(now()) @map("created_at")
+
+  case   VerificationCase @relation(fields: [caseId], references: [id])
+  issuer Issuer           @relation(fields: [issuerId], references: [id])
+
+  @@index([orgId, caseId])
+  @@index([issuerId, status])
+  @@index([status, nextFollowUpAt])
+  @@map("issuer_requests")
+}
+
+/// Issuer letters, emails, screenshots
+model Evidence {
+  id         String       @id @default(uuid()) @db.Uuid
+  orgId      String       @map("org_id") @db.Uuid
+  caseId     String       @map("case_id") @db.Uuid
+  type       EvidenceType
+  documentId String?      @map("document_id") @db.Uuid
+  note       String?
+  addedBy    String       @map("added_by") @db.Uuid
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  case     VerificationCase @relation(fields: [caseId], references: [id])
+  document Document?        @relation(fields: [documentId], references: [id])
+
+  @@index([orgId, caseId])
+  @@map("evidence")
+}
+
+// ------------------------------ Reports -------------------------------
+
+model Report {
+  id           String    @id @default(uuid()) @db.Uuid
+  orgId        String    @map("org_id") @db.Uuid
+  caseId       String?   @map("case_id") @db.Uuid
+  batchId      String?   @map("batch_id") @db.Uuid
+  version      Int
+  pdfKey       String    @unique @map("pdf_key")
+  sha256       String
+  /// Random token in the QR code; public page shows no personal data
+  verifyToken  String    @unique @map("verify_token")
+  supersededAt DateTime? @map("superseded_at")
+  generatedAt  DateTime  @default(now()) @map("generated_at")
+
+  case VerificationCase? @relation(fields: [caseId], references: [id])
+
+  @@unique([caseId, version])
+  @@unique([batchId, version])
+  @@index([orgId])
+  @@map("reports")
+}
+
+// ------------------------------- Audit --------------------------------
+
+/// Append-only: the app's DB role has no UPDATE or DELETE rights (rls.sql).
+/// Hash-chained so editing any past row is detectable.
+model AuditEvent {
+  id         BigInt    @id @default(autoincrement())
+  orgId      String?   @map("org_id") @db.Uuid
+  actorType  ActorType @map("actor_type")
+  actorId    String?   @map("actor_id")
+  action     String
+  entityType String    @map("entity_type")
+  entityId   String    @map("entity_id")
+  /// Changed fields only; sensitive fields are redacted before writing
+  before     Json?
+  after      Json?
+  /// Why (required for Relyn staff viewing customer data)
+  reason     String?
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  requestId  String?   @map("request_id")
+  prevHash   String?   @map("prev_hash")
+  hash       String
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([orgId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_events")
+}
+
+// ------------------------------ Billing -------------------------------
+
+/// Written when a case reaches a final outcome
+model UsageRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  caseId         String   @unique @map("case_id") @db.Uuid // one charge per case
+  event          String   // case_final
+  unitPriceBdt   Int      @map("unit_price_bdt")
+  passThroughBdt Int      @default(0) @map("pass_through_bdt")
+  invoiceId      String?  @map("invoice_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  invoice      Invoice?     @relation(fields: [invoiceId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("usage_records")
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  orgId          String        @map("org_id") @db.Uuid
+  period         String        // YYYY-MM
+  subtotalBdt    Int           @map("subtotal_bdt")
+  passThroughBdt Int           @map("pass_through_bdt")
+  vatBdt         Int           @map("vat_bdt")
+  totalBdt       Int           @map("total_bdt")
+  status         InvoiceStatus @default(draft)
+  pdfKey         String?       @map("pdf_key")
+  paidAt         DateTime?     @map("paid_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  organization Organization  @relation(fields: [orgId], references: [id])
+  usage        UsageRecord[]
+
+  @@unique([orgId, period])
+  @@map("invoices")
+}
+
+// ------------------------------ Settings ------------------------------
+
+/// Relyn admin settings changeable without a deploy (AI threshold, SLA targets, VAT)
+model Setting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+// ------------------------- Fraud patterns (sprint 4) ------------------
+
+/// Fake institutions, known forged-template hashes, repeat subjects
+model FraudPattern {
+  id           String   @id @default(uuid()) @db.Uuid
+  type         String   // fake_institution | template_hash | repeat_subject
+  data         Json
+  sourceCaseId String?  @map("source_case_id") @db.Uuid
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([type])
+  @@map("fraud_patterns")
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@validate/database",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "generate": "dotenv -e ../../.env -- prisma generate",
+    "migrate": "dotenv -e ../../.env -- sh -c \"prisma migrate dev && node scripts/apply-rls.js\"",
+    "migrate:deploy": "dotenv -e ../../.env -- node scripts/migrate-deploy.js",
+    "seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
+    "build": "dotenv -e ../../.env -- prisma generate && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "reset": "dotenv -e ../../.env -- sh -c \"prisma migrate reset --force --skip-seed && node scripts/apply-rls.js\"",
+    "dev-setup": "dotenv -e ../../.env -- sh -c \"node scripts/dev-setup.js && tsx prisma/seed.ts\""
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "@prisma/adapter-pg": "6.19.3",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "prisma": "6.19.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "@validate/config": "workspace:*",
+    "dotenv-cli": "^8.0.0",
+    "@types/node": "^22.10.2"
+  }
+}

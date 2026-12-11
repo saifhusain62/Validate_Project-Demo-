@@ -1,0 +1,67 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: validate, POSTGRES_PASSWORD: ci-only, POSTGRES_DB: validate }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U validate" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_MIGRATION_URL: postgresql://validate:ci-only@localhost:5432/validate
+      DATABASE_URL: postgresql://validate_app:change-me-app@localhost:5432/validate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Create app DB role (no RLS bypass)
+        run: psql "$DATABASE_MIGRATION_URL" -f infra/postgres/init.sql
+      - run: pnpm db:generate
+      - name: Migrations + RLS
+        run: pnpm --filter @validate/database migrate:deploy
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - name: OpenAPI spec
+        run: pnpm --filter @validate/api openapi
+      - name: Tenant isolation + integration tests (block merge)
+        run: pnpm --filter @validate/api test:integration
+      - name: Dependency scan (fail on high/critical)
+        run: pnpm audit --audit-level=high
+
+  ai-service:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/ai-service } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-dev.txt pip-audit
+      - run: python -m pytest -q tests
+      - run: pip-audit -r requirements.txt
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  deploy-staging:
+    # "deploy to staging on merge" — fill in once hosting is decided (open question 1)
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [node, ai-service, secrets-scan]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Build images and deploy to staging here (provider-neutral; see docs/ARCHITECTURE.md)."

@@ -1,0 +1,6 @@
+employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+T001,Rahim Uddin,রহিম উদ্দিন,1990-05-01,1990123456,01711000001,,Retail,SSC,Dhaka Board,111111,R-1,2006,5.00
+T002,Karim Hossain,করিম হোসেন,1991-02-02,1991231111,01711000002,,Treasury,SSC,Dhaka Board,222222,R-2,2007,4.50
+T003,Nusrat Jahan,নুসরাত জাহান,1992-03-03,1992345678,01711000003,,HR,HSC,Rajshahi Board,333333,R-3,2009,5.00
+T004,Sumon Ahmed,সুমন আহমেদ,1993-04-04,1993450000,01711000004,,IT,HSC,Chittagong Board,444444,R-4,2010,4.80
+T005,Tanzila Akter,তানজিলা আক্তার,1994-05-05,1994567890,01711000005,,Ops,Bachelor,Imaginary Institute of Nowhere,555,R-5,2016,3.10

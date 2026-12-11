@@ -1,0 +1,29 @@
+{
+  "name": "validate",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "db:generate": "pnpm --filter @validate/database generate",
+    "db:migrate": "pnpm --filter @validate/database migrate:deploy",
+    "db:seed": "pnpm --filter @validate/database seed",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "db:migrate:dev": "pnpm --filter @validate/database migrate",
+    "db:reset": "pnpm --filter @validate/database reset && pnpm --filter @validate/database seed",
+    "setup": "node scripts/setup-env.mjs",
+    "test:integration": "pnpm --filter @validate/api test:integration",
+    "e2e": "python3 e2e/full_flow.py"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

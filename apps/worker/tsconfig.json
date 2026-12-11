@@ -1,0 +1,14 @@
+{
+  "extends": "@validate/config/tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": [
+      "node"
+    ],
+    "declaration": false
+  },
+  "include": [
+    "src"
+  ]
+}
