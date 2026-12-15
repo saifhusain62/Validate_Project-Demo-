@@ -30,8 +30,11 @@ describe('state machine: every (from, to) pair', () => {
     for (const s of TERMINAL_STATES) expect(TRANSITIONS.filter((r) => r.from === s)).toHaveLength(0);
   });
 
-  it('only an analyst reaches FINAL (never the system/AI)', () => {
-    for (const r of TRANSITIONS.filter((x) => x.to === 'FINAL')) expect(r.by).toEqual(['ANALYST']);
+  it('FINAL is reached by an analyst, or by the system only through an AI decision', () => {
+    for (const r of TRANSITIONS.filter((x) => x.to === 'FINAL')) {
+      if (r.event === 'ai_decided') expect(r.by).toEqual(['SYSTEM']);
+      else expect(r.by).toEqual(['ANALYST']);
+    }
   });
 });
 
@@ -73,5 +76,25 @@ describe('guards', () => {
   it('proposal is hidden from the customer until approved', () => {
     expect(customerVisibleOutcome('OUTCOME_PROPOSED', 'not_genuine')).toBeNull();
     expect(customerVisibleOutcome('FINAL', 'not_genuine')).toBe('not_genuine');
+  });
+});
+
+describe('AI decisions (AI_DECISION_MODE=auto)', () => {
+  const sys = { kind: 'system' as const };
+  it('lets the AI reject straight from the AI check', () => {
+    expect(assertTransition('AI_CHECK', 'FINAL', { actor: sys, aiDecision: { outcome: 'not_genuine', confidence: 90 } }).event).toBe('ai_decided');
+  });
+  it('does not let the AI verify before the identity check', () => {
+    expect(() => assertTransition('AI_CHECK', 'FINAL', { actor: sys, aiDecision: { outcome: 'verified', confidence: 99 } })).toThrow(/only reject/);
+  });
+  it('lets the AI verify only with a matched identity', () => {
+    expect(assertTransition('IDENTITY_CHECK', 'FINAL', { actor: sys, identity: 'matched', aiDecision: { outcome: 'verified', confidence: 90 } }).event).toBe('ai_decided');
+    expect(() => assertTransition('IDENTITY_CHECK', 'FINAL', { actor: sys, identity: 'mismatch', aiDecision: { outcome: 'verified', confidence: 90 } })).toThrow(/matched identity/);
+  });
+  it('refuses a FINAL without an AI decision from the system', () => {
+    expect(() => assertTransition('IDENTITY_CHECK', 'FINAL', { actor: sys, identity: 'matched' })).toThrow();
+  });
+  it('people cannot use the AI path', () => {
+    expect(() => assertTransition('AI_CHECK', 'FINAL', { actor: { kind: 'user', role: 'ANALYST', userId: 'u1' }, aiDecision: { outcome: 'not_genuine', confidence: 90 } })).toThrow();
   });
 });

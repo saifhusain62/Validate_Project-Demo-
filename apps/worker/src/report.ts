@@ -1,5 +1,5 @@
 import { newVerifyToken, renderCaseReport, writeAudit } from '@validate/core';
-import { OUTCOME_LABELS, REASON_CODES, type Outcome } from '@validate/shared';
+import { AI_DECISION_USER_ID, OUTCOME_LABELS, REASON_CODES, type Outcome } from '@validate/shared';
 import { type Ctx, log } from './context';
 import { refreshBatch } from './pipeline';
 
@@ -26,13 +26,15 @@ export async function generateReport(ctx: Ctx, caseId: string) {
     reportId, version, organization: s.organization.name,
     subject: { name: s.fullName, employeeRef: s.employeeRef, nidLast4: s.nidLast4, department: s.department },
     certificate: { level: c.certificate.level, issuer: c.certificate.issuer?.nameEn ?? c.certificate.issuerRaw, rollNo: c.certificate.rollNo, registrationNo: c.certificate.registrationNo, passingYear: c.certificate.passingYear, result: c.certificate.result },
-    checks: c.certificate.checks.filter((k) => k.status !== 'error').map((k) => ({ type: k.type, status: k.status, provider: k.provider, isMock: k.isMock, completedAt: k.completedAt, summary: k.type === 'ai_document' ? `risk score ${k.score ?? '-'}` : k.type === 'identity' ? `name similarity ${k.score ?? '-'}%` : k.providerRef ? `ref ${k.providerRef}` : undefined })),
+    checks: c.certificate.checks.filter((k) => k.status !== 'error').map((k) => ({ type: k.type, status: k.status, provider: k.provider, isMock: k.isMock, completedAt: k.completedAt, summary: k.type === 'ai_document' ? `risk score ${k.score ?? '-'}${k.providerRef ? ` — ${k.providerRef.slice(0, 160)}` : ''}` : k.type === 'identity' ? `name similarity ${k.score ?? '-'}%` : k.providerRef ? `ref ${k.providerRef}` : undefined })),
     issuerEvidence: [
       ...c.issuerRequests.filter((r) => r.result).map((r) => `${r.issuer.nameEn}: ${r.result} (${r.channel}${r.issuerReference ? `, ref ${r.issuerReference}` : ''}${r.responseAt ? `, ${r.responseAt.toISOString().slice(0, 10)}` : ''})`),
       ...c.evidence.map((e) => `${e.type.replace('_', ' ')} added ${e.createdAt.toISOString().slice(0, 10)}`),
     ],
     outcome, outcomeLabel: OUTCOME_LABELS[outcome]?.en ?? outcome, outcomeReason: reasons[c.outcomeReason ?? ''] ?? c.outcomeReason ?? '',
-    analysts: { proposedBy: initials(users.find((u) => u.id === c.proposedBy)?.name), approvedBy: initials(users.find((u) => u.id === c.approvedBy)?.name) },
+    analysts: c.approvedBy === AI_DECISION_USER_ID
+      ? { proposedBy: '-', approvedBy: 'AI model (automatic decision)' }
+      : { proposedBy: initials(users.find((u) => u.id === c.proposedBy)?.name), approvedBy: initials(users.find((u) => u.id === c.approvedBy)?.name) },
     decidedAt: c.decidedAt, generatedAt: new Date(), verifyUrl: `${ctx.cfg.webUrl}/verify/${verifyToken}`,
   });
   const pdfKey = `orgs/${c.orgId}/reports/${reportId}-v${version}.pdf`;

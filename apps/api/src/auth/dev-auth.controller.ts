@@ -46,6 +46,7 @@ export class DevAuthController {
       const code = [err.code ?? err.name, err.cause?.kind, err.cause?.originalMessage ?? err.message?.split('\n').pop()].filter(Boolean).join(': ').slice(0, 200);
       throw new PreconditionFailedException(`Database is not ready (${code}). Run \`pnpm db:reset\` and restart \`pnpm dev\`.`);
     }
+    if (user && user.authUserId.startsWith('system:')) throw new UnauthorizedException('This is a system account and cannot sign in');
     if (!user) throw new UnauthorizedException('No user with this email in the database. Run `pnpm db:reset` to add the demo users.');
     if (user.status === 'deactivated') throw new UnauthorizedException('This account is deactivated');
 

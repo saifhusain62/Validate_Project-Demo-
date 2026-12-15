@@ -3,7 +3,8 @@ import type { Prisma } from '@validate/database';
 import {
   aad, consentToken, consentTokenHash, getSettings, QUEUES, signFileKey, transitionCase, writeAudit, TransitionError,
 } from '@validate/core';
-import { CONSENT_LINK_TTL_DAYS, nameSimilarity } from '@validate/shared';
+import { AI_DECISION_USER_ID, CONSENT_LINK_TTL_DAYS, nameSimilarity } from '@validate/shared';
+import type { AiDecision, AiExpectedRecord } from '@validate/adapters';
 import { type Ctx, SYSTEM, log } from './context';
 
 const TERMINAL = ['FINAL', 'CONSENT_REFUSED', 'WITHDRAWN'];
@@ -62,6 +63,7 @@ export async function malwareScan(ctx: Ctx, documentId: string) {
 
 export async function aiCheck(ctx: Ctx, caseId: string) {
   const c = await ctx.db((tx) => tx.verificationCase.findUnique({ where: { id: caseId }, include: { certificate: { include: {
+    subject: true, issuer: true,
     documents: { where: { scanStatus: 'clean', uploadedByType: { in: ['employee', 'hr_operator'] } }, orderBy: { uploadedAt: 'desc' }, take: 1 },
     checks: { where: { type: 'ai_document' } } } } } }));
   if (!c || c.state !== 'AI_CHECK') return;
@@ -71,7 +73,18 @@ export async function aiCheck(ctx: Ctx, caseId: string) {
 
   const fileUrl = `${ctx.cfg.aiFileBaseUrl}/v1/files/${signFileKey(ctx.cfg.fileUrlSecret, doc.storageKey)}`;
   const started = Date.now();
-  const r = await ctx.adapters.ai.analyse({ storageKey: doc.storageKey, fileUrl });
+  const cert = c.certificate;
+  const expected: AiExpectedRecord = {
+    name: cert.subject.fullName, level: cert.level, issuer: cert.issuer?.nameEn ?? cert.issuerRaw,
+    roll: cert.rollNo, registration: cert.registrationNo, year: cert.passingYear, result: cert.result,
+  };
+  const r = await ctx.adapters.ai.analyse({ storageKey: doc.storageKey, fileUrl: `${fileUrl}?max=${Number(process.env.AI_IMAGE_MAX_PX ?? 1024) || 1024}`, expected });
+  const decision = r.decision ? compareWithRecord(r.decision, expected) : undefined;
+  const auto = ctx.cfg.aiDecisionMode === 'auto' && decision ? decision : undefined;
+  // Risk score from the final verdict (after comparing with the staff list)
+  const score = !decision ? r.score
+    : decision.verdict === 'forged' ? Math.max(decision.confidence, 80)
+    : decision.verdict === 'genuine' ? Math.max(0, 100 - decision.confidence) : 70;
 
   const next = await ctx.db(async (tx) => {
     const settings = await getSettings(tx);
@@ -88,21 +101,66 @@ export async function aiCheck(ctx: Ctx, caseId: string) {
       return { reupload: await createReuploadLink(ctx, tx, c.orgId, c.certificate.subjectId, 'image quality too low for the AI check') };
     }
     const forced = flags.has('known_forged_template') || flags.has('duplicate_document');
-    const flagged = forced || r.score >= settings.aiReviewThreshold;
+    if (decision) {
+      for (const f of decision.flags) flags.add(f);
+      flags.add(`ai_confidence_${decision.confidence}`);
+    }
+    const min = ctx.cfg.aiAutoMinConfidence;
+    // AI_DECISION_MODE=auto: a confident "forged" ends the case; a confident "genuine" whose printed
+    // details match the staff list goes on to the identity check and is verified there if that matches too.
+    const autoForged = !!auto && auto.verdict === 'forged' && auto.confidence >= min;
+    const autoGenuine = !!auto && !forced && auto.verdict === 'genuine' && auto.confidence >= min && auto.fieldsMatch;
+    if (autoGenuine) flags.add('ai_auto_genuine');
+    const flagged = !autoGenuine && (autoForged || forced || score >= settings.aiReviewThreshold);
     const check = await tx.check.create({ data: {
-      orgId: c.orgId, certificateId: c.certificateId, type: 'ai_document', status: flagged ? 'flagged' : 'passed', score: r.score, flags: [...flags],
-      provider: r.provider, modelVersion: r.modelVersion, isMock: r.isMock, idempotencyKey: `ai:${doc.id}`, completedAt: new Date(),
+      orgId: c.orgId, certificateId: c.certificateId, type: 'ai_document', status: flagged ? 'flagged' : 'passed', score: score, flags: [...flags],
+      provider: r.provider, providerRef: decision ? decision.reason.slice(0, 500) : null,
+      modelVersion: r.modelVersion, isMock: r.isMock, idempotencyKey: `ai:${doc.id}`, completedAt: new Date(),
     } });
-    await writeAudit(tx, { orgId: c.orgId, actorType: 'system', actorId: null, action: 'check.ai_completed', entityType: 'check', entityId: check.id, after: { score: r.score, status: check.status, flags: [...flags], modelVersion: r.modelVersion, threshold: settings.aiReviewThreshold } });
-    // The AI never decides: it only routes the case to identity check or human review
+    await writeAudit(tx, { orgId: c.orgId, actorType: 'system', actorId: null, action: 'check.ai_completed', entityType: 'check', entityId: check.id, after: {
+      score: score, status: check.status, flags: [...flags], modelVersion: r.modelVersion, threshold: settings.aiReviewThreshold,
+      ...(decision ? { aiVerdict: decision.verdict, aiConfidence: decision.confidence, fieldsMatch: decision.fieldsMatch, mode: ctx.cfg.aiDecisionMode, ms: decision.ms } : {}),
+    } });
+    if (autoForged) {
+      await transitionCase(tx, { caseId: c.id, to: 'FINAL', actor: SYSTEM, aiDecision: { outcome: 'not_genuine', confidence: auto!.confidence, note: aiNote(r.modelVersion, auto!) } });
+      await refreshBatch(tx, c.id);
+      return { identity: false, report: true };
+    }
+    // assist mode (default): the AI only routes the case to identity check or human review
     await transitionCase(tx, { caseId: c.id, to: flagged ? 'IN_REVIEW' : 'IDENTITY_CHECK', actor: SYSTEM });
     await refreshBatch(tx, c.id);
     return { identity: !flagged };
   });
   if (next.identity) await ctx.jobs.add(QUEUES.IDENTITY_CHECK, { orgId: c.orgId, caseId, idempotencyKey: `identity:${caseId}:${doc.id}` });
+  if ('report' in next && next.report) await ctx.jobs.add(QUEUES.PDF_REPORT, { orgId: c.orgId, caseId, idempotencyKey: `report:${caseId}:ai` });
   if (next.reupload) await ctx.jobs.add(QUEUES.NOTIFICATION, { orgId: c.orgId, consentLinkId: next.reupload, kind: 'reupload_request', idempotencyKey: `notify:reupload:${next.reupload}` });
-  log({ job: 'ai-check', caseId, ms: Date.now() - started, score: r.score });
+  log({ job: 'ai-check', caseId, ms: Date.now() - started, score, ...(decision ? { verdict: decision.verdict, confidence: decision.confidence, fieldsMatch: decision.fieldsMatch, mode: ctx.cfg.aiDecisionMode } : {}) });
 }
+
+const digits = (s?: string | null) => (s ?? '').replace(/\D/g, '');
+const firstNumber = (s?: string | null) => { const m = (s ?? '').match(/\d+(\.\d+)?/); return m ? Number(m[0]) : NaN; };
+
+/** Compare what the AI model read on the certificate with the staff-list record — in code, not by the model. */
+function compareWithRecord(d: AiDecision, e: AiExpectedRecord): AiDecision & { flags: string[] } {
+  const x = d.extracted;
+  const mismatches: string[] = [];
+  if (!x.name) mismatches.push('name_not_read');
+  else if (nameSimilarity(x.name, e.name) < 0.85) mismatches.push('name');
+  if (e.roll && digits(x.roll) && digits(x.roll) !== digits(e.roll)) mismatches.push('roll');
+  if (x.year && firstNumber(x.year) !== e.year) mismatches.push('year');
+  const er = firstNumber(e.result), xr = firstNumber(x.result);
+  if (!Number.isNaN(er) && !Number.isNaN(xr) && Math.abs(er - xr) > 0.01) mismatches.push('result');
+  const fieldsMatch = mismatches.length === 0;
+  let { verdict, confidence, reason } = d;
+  if (verdict === 'genuine' && !fieldsMatch) {
+    // Looks real but says something different from the staff list: a person must look
+    verdict = 'unsure'; confidence = Math.min(confidence, 50);
+    reason = `Printed details differ from the staff list (${mismatches.join(', ')}). ${reason}`;
+  }
+  return { ...d, verdict, confidence, reason, fieldsMatch, flags: [`ai_verdict_${verdict}`, ...mismatches.map((m) => `ai_field_mismatch_${m}`)] };
+}
+
+const aiNote = (model: string, d: AiDecision) => `AI decision by ${model}: ${d.verdict} (${d.confidence}% confident). ${d.reason}`;
 
 // -------------------------------------------------------------- identity
 
@@ -117,7 +175,7 @@ export async function identityCheck(ctx: Ctx, caseId: string) {
   const nid = ctx.crypto.decrypt(s.nidEnc, aad.nid(s.orgId));
   const dob = ctx.crypto.decrypt(s.dobEnc, aad.dob(s.orgId));
   const r = await ctx.adapters.kyc.verifyIdentity({ nid, dob, name: s.fullName });
-  await ctx.db(async (tx) => {
+  const done = await ctx.db(async (tx) => {
     const settings = await getSettings(tx);
     const sim = Math.max(nameSimilarity(s.fullName, r.providerName ?? ''), s.nameBn && r.providerNameBn ? nameSimilarity(s.nameBn, r.providerNameBn) : 0);
     const matched = r.match && sim >= settings.nameMatchThreshold;
@@ -128,7 +186,18 @@ export async function identityCheck(ctx: Ctx, caseId: string) {
       provider: r.provider, providerRef: r.ref, isMock: r.isMock, idempotencyKey: `identity:${c.id}:${c.version}`, completedAt: new Date(),
     } });
     await writeAudit(tx, { orgId: c.orgId, actorType: 'system', actorId: null, action: 'check.identity_completed', entityType: 'check', entityId: check.id, after: { status: check.status, similarity: check.score, providerRef: r.ref, isMock: r.isMock } });
-    if (inline) return;
+    if (inline) return { report: false };
+    const ai = await tx.check.findFirst({ where: { certificateId: c.certificateId, type: 'ai_document', status: 'passed' }, orderBy: { createdAt: 'desc' } });
+    const aiFlags = (ai?.flags as string[] | null) ?? [];
+    if (matched && ctx.cfg.aiDecisionMode === 'auto' && ai && aiFlags.includes('ai_auto_genuine')) {
+      const confidence = Number(aiFlags.find((f) => f.startsWith('ai_confidence_'))?.slice(14) ?? 0);
+      await transitionCase(tx, { caseId: c.id, to: 'FINAL', actor: SYSTEM, aiDecision: {
+        outcome: 'verified', confidence,
+        note: `AI decision by ${ai.modelVersion}: genuine (${confidence}% confident), printed details match the staff list and the NID check matched. ${ai.providerRef ?? ''}`,
+      } });
+      await refreshBatch(tx, c.id);
+      return { report: true };
+    }
     await transitionCase(tx, { caseId: c.id, to: matched ? 'ISSUER_PENDING' : 'IN_REVIEW', actor: SYSTEM });
     // Each case needing issuer confirmation gets a request on the issuer's channel (draft until an analyst sends it)
     if (matched && c.certificate.issuerId && c.certificate.issuer) {
@@ -136,6 +205,8 @@ export async function identityCheck(ctx: Ctx, caseId: string) {
       await writeAudit(tx, { orgId: c.orgId, actorType: 'system', actorId: null, action: 'issuer_request.created', entityType: 'issuer_request', entityId: req.id, after: { channel: req.channel, status: 'draft' } });
     }
     await refreshBatch(tx, c.id);
+    return { report: false };
   });
+  if (done?.report) await ctx.jobs.add(QUEUES.PDF_REPORT, { orgId: c.orgId, caseId, idempotencyKey: `report:${caseId}:ai` });
   log({ job: 'identity-check', caseId });
 }

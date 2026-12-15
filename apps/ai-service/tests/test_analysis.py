@@ -63,3 +63,20 @@ def test_ssrf_guard(monkeypatch):
     c = TestClient(app)
     r = c.post("/analyse", headers=AUTH, json={"storage_key": "k", "file_url": "http://169.254.169.254/latest/meta-data"})
     assert r.status_code == 400
+
+
+def test_ollama_mode_combines_and_sanitizes(monkeypatch):
+    import app.ollama_vision as ov
+
+    monkeypatch.setattr(
+        ov,
+        "_call_ollama",
+        lambda *_a, **_kw: {"risk_score": 45, "flags": ["font_mismatch", "genuine_verdict_banned"], "quality": "ok"},
+    )
+    out = ov.analyze_with_ollama(png(make_cert()))
+    assert 45 <= out["score"] <= 100
+    assert "font_mismatch" in out["flags"]
+    assert "genuine_verdict_banned" not in out["flags"]
+    assert out["is_mock"] is False
+    for banned in ("genuine", "forged", "authentic", "verdict"):
+        assert banned not in str(out).lower()

@@ -9,6 +9,7 @@ forged: the score is a risk indicator that routes a case to human review.
 AI_MODE:
   mock      deterministic results for local development (default)
   baseline  OpenCV indicators in app/analysis.py (fallback / comparison)
+  ollama    Local Ollama Vision LLM + OpenCV baseline indicators
   relyn     Relyn's existing model — plug it in app/relyn_model.py (open question 3)
 """
 import hashlib
@@ -21,6 +22,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from .analysis import analyze_image_bytes
+from .ollama_vision import analyze_with_ollama
 
 MAX_BYTES = 10 * 1024 * 1024
 MODE = os.environ.get("AI_MODE", "mock")
@@ -76,4 +78,9 @@ def analyse(req: AnalyseRequest) -> dict:
         except ValueError:
             return {"score": 0, "flags": ["low_image_quality"], "quality": "low", "model_version": "baseline", "is_mock": False}
         return {"score": out["score"], "flags": out["flags"], "quality": out["quality"], "model_version": out["model_version"], "is_mock": False}
+    if MODE == "ollama":
+        try:
+            return analyze_with_ollama(fetch_file(req.file_url))
+        except ValueError:
+            return {"score": 0, "flags": ["low_image_quality"], "quality": "low", "model_version": "ollama", "is_mock": False}
     raise HTTPException(status_code=501, detail="Relyn model not wired yet (AI_MODE=relyn)")

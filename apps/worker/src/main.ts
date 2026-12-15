@@ -1,5 +1,6 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import { QUEUES, redisConnection, type JobData, type QueueName } from '@validate/core';
+import { AI_DECISION_USER_ID } from '@validate/shared';
 import { createContext, log } from './context';
 import { aiCheck, identityCheck, malwareScan, refreshBatch } from './pipeline';
 import { notifyRefusal, sendLink } from './notify';
@@ -7,6 +8,15 @@ import { generateReport } from './report';
 import { scheduledTick } from './scheduled';
 
 const ctx = createContext(); // refuses mock providers in production
+
+// The approver recorded on AI decisions (AI_DECISION_MODE=auto), so screens and reports can name it.
+// It has no sign-in: no identity-provider account, and the dev sign-in refuses it.
+void ctx.db((tx) => tx.user.upsert({
+  where: { id: AI_DECISION_USER_ID },
+  update: {},
+  create: { id: AI_DECISION_USER_ID, authUserId: 'system:ai-decision', orgId: null, role: 'ANALYST', name: 'AI model (automatic)', email: 'ai-decision@validate.system', status: 'active' },
+})).catch((e) => log({ worker: 'ai-user', error: (e as Error).message }));
+log({ worker: 'config', aiProvider: process.env.AI_PROVIDER ?? 'default', aiDecisionMode: ctx.cfg.aiDecisionMode, aiAutoMinConfidence: ctx.cfg.aiAutoMinConfidence });
 const connection = redisConnection();
 const deadLetter = new Queue(QUEUES.DEAD_LETTER, { connection });
 
@@ -30,7 +40,14 @@ const handlers: Record<Exclude<QueueName, 'dead-letter'>, (job: Job<JobData>) =>
 };
 
 for (const [queue, handler] of Object.entries(handlers)) {
-  const w = new Worker<JobData>(queue, handler, { connection, concurrency: queue === QUEUES.SCHEDULED ? 1 : 4 });
+  // A local AI model reads one certificate at a time and can take a minute: run AI jobs one by one
+  // with a long lock so a slow answer is not mistaken for a stalled job and run twice.
+  const isAi = queue === QUEUES.AI_CHECK;
+  const w = new Worker<JobData>(queue, handler, {
+    connection,
+    concurrency: queue === QUEUES.SCHEDULED || isAi ? 1 : 4,
+    ...(isAi ? { lockDuration: 5 * 60_000 } : {}),
+  });
   w.on('failed', async (job, err) => {
     log({ queue, jobId: job?.id, error: err.name, message: err.message.slice(0, 200), attempt: job?.attemptsMade });
     // Out of retries → dead-letter queue, visible on the Relyn admin dashboard

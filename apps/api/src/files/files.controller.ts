@@ -1,4 +1,5 @@
-import { Controller, Get, Inject, NotFoundException, Param, Res } from '@nestjs/common';
+import { Controller, Get, Inject, NotFoundException, Param, Query, Res } from '@nestjs/common';
+import sharp from 'sharp';
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { verifySignedFileKey } from '@validate/core';
@@ -19,10 +20,16 @@ export class FilesController {
   constructor(@Inject(STORAGE) private readonly storage: ObjectStorage) {}
 
   @Get(':signed')
-  async get(@Param('signed') signed: string, @Res() res: Response) {
+  async get(@Param('signed') signed: string, @Query('max') max: string | undefined, @Res() res: Response) {
     const key = verifySignedFileKey(this.secret, signed);
     if (!key) throw new NotFoundException();
     const f = await this.storage.get(key).catch(() => { throw new NotFoundException(); });
+    // ?max=N: a smaller JPEG copy for the AI model (fewer image tokens = faster); the original is untouched
+    const m = Number(max);
+    if (m >= 256 && m <= 4096 && f.contentType.startsWith('image/')) {
+      const small = await sharp(f.body).rotate().resize({ width: m, height: m, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+      Object.assign(f, { body: small, contentType: 'image/jpeg' });
+    }
     res.setHeader('content-type', f.contentType);
     res.setHeader('cache-control', 'private, no-store');
     res.setHeader('x-content-type-options', 'nosniff');

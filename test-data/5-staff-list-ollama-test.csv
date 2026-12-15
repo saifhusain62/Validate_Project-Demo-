@@ -1,0 +1,6 @@
+employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+T-5001,Tanvir Ahmed,,1994-05-12,1994261046501,01711005001,,Engineering,bachelor,University of Dhaka,DU-5001,,2018,CGPA 3.75
+T-5002,Sadia Rahman,,1993-08-20,1993261046502,01711005002,,Finance,master,North South University,NSU-5002,,2019,CGPA 3.88
+T-5003,Mahmudul Hasan,,1995-02-14,1995261046503,01711005003,,IT,bachelor,BUET,BUET-5003,,2018,CGPA 3.62
+T-5004,Nusrat Jahan,,1992-11-03,1992261046504,01711005004,,Legal,professional,ICAB,ICAB-5004,,2020,Passed
+T-5005,Karim Chowdhury,,1994-01-25,1994261046505,01711005005,,Operations,bachelor,BRAC University,BRAC-5005,,2019,CGPA 3.95

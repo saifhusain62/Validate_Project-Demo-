@@ -1,0 +1,11 @@
+employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+C-6001,Ariful Islam,,1994-03-14,1994261046601,01711006001,,Engineering,bachelor,University of Dhaka,DU-6001,,2018,CGPA 3.72
+C-6002,Maliha Tabassum,,1993-07-22,1993261046602,01711006002,,Finance,master,North South University,NSU-6002,,2019,CGPA 3.85
+C-6003,Rafiqul Hasan,,1995-11-05,1995261046603,01711006003,,IT,bachelor,BUET,BUET-6003,,2018,CGPA 3.64
+C-6004,Sabina Yasmin,,1992-01-19,1992261046604,01711006004,,Legal,professional,ICAB,ICAB-6004,,2020,Passed
+C-6005,Kamrul Chowdhury,,1994-09-30,1994261046605,01711006005,,IT,bachelor,BRAC University,BRAC-6005,,2017,CGPA 3.70
+C-6006,Farzana Akter,,1996-04-12,1996261046606,01711006006,,HR,master,University of Chittagong,CU-6006,,2021,CGPA 3.90
+C-6007,Tasnima Rahman,,1995-02-25,1995261046607,01711006007,,Compliance,bachelor,Jahangirnagar University,JU-6007,,2018,CGPA 3.78
+C-6008,Karim FraudTest,,1994-01-25,1994261046608,01711006008,,Operations,bachelor,University of Dhaka,DU-6008,,2019,CGPA 3.95
+C-6009,Sajid FraudTest,,1993-06-21,1993261046609,01711006009,,Credit,bachelor,BUET,BUET-6009,,2022,CGPA 3.99
+C-6010,Nabila FraudTest,,1995-10-09,1995261046610,01711006010,,Audit,bachelor,BRAC University,BRAC-6010,,2021,CGPA 4.00

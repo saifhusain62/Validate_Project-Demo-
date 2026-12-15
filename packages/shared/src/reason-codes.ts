@@ -11,12 +11,14 @@ export const REASON_CODES = {
   verified: {
     issuer_confirmed: 'Issuer confirmed the certificate details in writing',
     eapostille_match: 'Documented e-Apostille / board record match',
+    ai_auto_decision: 'Decided automatically by the AI model (no issuer confirmation)',
   },
   not_genuine: {
     issuer_no_record: 'Issuer has no record of this certificate',
     issuer_details_mismatch: 'Issuer record differs from the certificate (name, result, year)',
     fake_institution: 'Issuing institution does not exist or is not recognised',
     known_forged_template: 'Matches a known forged template, confirmed by the issuer',
+    ai_auto_decision: 'Decided automatically by the AI model (no issuer confirmation)',
   },
   unable_to_verify: {
     issuer_no_response: 'Issuer did not respond before the SLA ended',

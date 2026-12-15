@@ -1,6 +1,6 @@
 import type { Prisma } from '@validate/database';
 import {
-  assertTransition, slaDueAt, TransitionError,
+  AI_DECISION_USER_ID, assertTransition, slaDueAt, TransitionError,
   type CaseState, type Outcome, type TransitionContext,
 } from '@validate/shared';
 import { writeAudit, type AuditMeta } from './audit-writer';
@@ -18,6 +18,8 @@ export interface TransitionRequest {
   proposal?: { outcome: Outcome; reason: string; note: string };
   /** audit "why" (required for Relyn staff) */
   reason?: string;
+  /** AI_DECISION_MODE=auto: the model's decision, recorded as the final outcome */
+  aiDecision?: { outcome: 'verified' | 'not_genuine'; confidence: number; note: string };
 }
 
 /**
@@ -58,6 +60,7 @@ export async function transitionCase(tx: Prisma.TransactionClient, req: Transiti
     slaExpired: !!c.slaDueAt && c.slaDueAt <= new Date(),
     documentReuploaded: !!lastDoc && lastDoc.scanStatus === 'clean' && (!ai || lastDoc.uploadedAt > ai.createdAt),
     proposal,
+    aiDecision: req.aiDecision,
   };
 
   const event = assertTransition(c.state as CaseState, req.to, ctx).event; // throws TransitionError
@@ -72,7 +75,12 @@ export async function transitionCase(tx: Prisma.TransactionClient, req: Transiti
   if (req.to === 'OUTCOME_PROPOSED' && proposal) {
     Object.assign(data, { outcome: proposal.outcome, outcomeReason: proposal.reason, outcomeNote: proposal.note, proposedBy: proposal.proposedBy, approvedBy: null });
   }
-  if (req.to === 'FINAL') Object.assign(data, { approvedBy: req.actor.kind === 'user' ? req.actor.userId : null, decidedAt: now });
+  if (req.to === 'FINAL' && req.aiDecision) {
+    Object.assign(data, {
+      outcome: req.aiDecision.outcome, outcomeReason: 'ai_auto_decision', outcomeNote: req.aiDecision.note.slice(0, 1000),
+      proposedBy: null, approvedBy: AI_DECISION_USER_ID, decidedAt: now,
+    });
+  } else if (req.to === 'FINAL') Object.assign(data, { approvedBy: req.actor.kind === 'user' ? req.actor.userId : null, decidedAt: now });
   if (req.to === 'IN_REVIEW' && c.state === 'OUTCOME_PROPOSED') {
     Object.assign(data, { outcome: null, outcomeReason: null, outcomeNote: null, proposedBy: null }); // rejected proposal (kept in audit)
   }

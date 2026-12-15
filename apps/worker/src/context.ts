@@ -10,7 +10,11 @@ export interface Ctx {
   scanner: MalwareScanner;
   crypto: FieldCrypto;
   jobs: JobProducer;
-  cfg: { consentLinkSecret: string; fileUrlSecret: string; webUrl: string; apiPublicUrl: string; aiFileBaseUrl: string };
+  cfg: {
+    consentLinkSecret: string; fileUrlSecret: string; webUrl: string; apiPublicUrl: string; aiFileBaseUrl: string;
+    /** assist = AI only routes cases (default); auto = a confident AI decides the outcome itself */
+    aiDecisionMode: 'assist' | 'auto'; aiAutoMinConfidence: number;
+  };
   /** All worker DB access is cross-tenant system work (Relyn context), always audited as actor "system". */
   db<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>;
 }
@@ -32,6 +36,8 @@ export function createContext(): Ctx {
       apiPublicUrl,
       // The AI service fetches files over the internal network
       aiFileBaseUrl: (process.env.AI_FILE_BASE_URL ?? apiPublicUrl).replace(/\/$/, ''),
+      aiDecisionMode: process.env.AI_DECISION_MODE === 'auto' ? 'auto' : 'assist',
+      aiAutoMinConfidence: Math.min(100, Math.max(50, Number(process.env.AI_AUTO_MIN_CONFIDENCE ?? 80) || 80)),
     },
     db: (fn) => withRelynContext(prisma, fn),
   };

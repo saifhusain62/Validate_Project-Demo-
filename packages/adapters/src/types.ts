@@ -27,9 +27,21 @@ export interface EmailAdapter {
 }
 
 // AI document check — Relyn's existing model behind FastAPI (internal network only)
+export interface AiExpectedRecord {
+  name: string; level: string; issuer: string; roll?: string | null; registration?: string | null; year: number; result?: string | null;
+}
+/** What an AI model that reads the certificate concluded (AI_PROVIDER=ollama). */
+export interface AiDecision {
+  verdict: 'genuine' | 'forged' | 'unsure';
+  confidence: number; // 0-100
+  reason: string;
+  extracted: Record<string, string>;
+  fieldsMatch: boolean;
+  ms: number;
+}
 export interface AiAdapter {
-  analyse(input: { storageKey: string; fileUrl: string }): Promise<AdapterResult & {
-    score: number; flags: string[]; modelVersion: string; quality: 'ok' | 'low';
+  analyse(input: { storageKey: string; fileUrl: string; expected?: AiExpectedRecord; image?: { bytes: Buffer; contentType: string } }): Promise<AdapterResult & {
+    score: number; flags: string[]; modelVersion: string; quality: 'ok' | 'low'; decision?: AiDecision;
   }>;
 }
 

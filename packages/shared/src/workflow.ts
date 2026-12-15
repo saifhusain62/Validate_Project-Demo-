@@ -27,7 +27,12 @@ export interface TransitionContext {
   slaExpired?: boolean;
   documentReuploaded?: boolean;
   proposal?: { outcome: Outcome; reason: string; note: string; proposedBy: string | null };
+  /** AI_DECISION_MODE=auto: the AI model's own final decision */
+  aiDecision?: { outcome: 'verified' | 'not_genuine'; confidence: number };
 }
+
+/** Fixed user id recorded as the approver of AI decisions (see AI_DECISION_MODE). */
+export const AI_DECISION_USER_ID = '00000000-0000-4000-8000-0000000000a1';
 
 export interface TransitionRule {
   from: CaseState;
@@ -73,6 +78,17 @@ export const TRANSITIONS: readonly TransitionRule[] = [
     guard: (c) => (c.identity === 'matched' ? null : 'Identity not matched') },
   { from: 'IDENTITY_CHECK', to: 'IN_REVIEW', event: 'mismatch', by: ['SYSTEM'],
     guard: (c) => (c.identity === 'mismatch' ? null : 'Identity is not a mismatch') },
+
+  // AI_DECISION_MODE=auto: the AI model decides on its own when it is confident enough.
+  // forged → straight to FINAL; genuine → only after the identity check also matched.
+  { from: 'AI_CHECK', to: 'FINAL', event: 'ai_decided', by: ['SYSTEM'],
+    guard: (c) => (c.aiDecision?.outcome === 'not_genuine' ? null : 'AI can only reject at this step') },
+  { from: 'IDENTITY_CHECK', to: 'FINAL', event: 'ai_decided', by: ['SYSTEM'],
+    guard: (c) => {
+      if (!c.aiDecision) return 'No AI decision';
+      if (c.aiDecision.outcome === 'verified' && c.identity !== 'matched') return 'AI cannot verify without a matched identity';
+      return null;
+    } },
 
   { from: 'IN_REVIEW', to: 'ISSUER_PENDING', event: 'cleared', by: ['ANALYST'] },
   // "Can ask the employee to re-upload": a new document re-runs the AI check

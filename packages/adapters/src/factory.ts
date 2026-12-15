@@ -1,4 +1,5 @@
 import { HttpAiAdapter } from './http-ai';
+import { OllamaAiAdapter } from './ollama-ai';
 import {
   InMemoryStorageAdapter, ManualIssuerLookupAdapter, ManualPaymentAdapter, MockAiAdapter,
   MockEmailAdapter, MockKycAdapter, MockPdfAdapter, MockSmsAdapter,
@@ -24,7 +25,10 @@ export function createAdapters(env: NodeJS.ProcessEnv = process.env): Adapters {
     if (prod && want(n) === 'mock') throw new Error(`${n}_PROVIDER=mock is not allowed in production`);
     if (want(n) !== 'mock') throw new Error(`${n} provider "${want(n)}" is not implemented yet`);
   }
-  const ai = env.AI_SERVICE_URL && env.AI_SERVICE_TOKEN ? new HttpAiAdapter(env.AI_SERVICE_URL, env.AI_SERVICE_TOKEN) : new MockAiAdapter();
+  const aiProvider = (env.AI_PROVIDER ?? '').toLowerCase();
+  const ai: AiAdapter = aiProvider === 'ollama'
+    ? new OllamaAiAdapter((env.OLLAMA_URL ?? 'http://localhost:11434').replace(/\/$/, ''), env.OLLAMA_MODEL ?? 'qwen3-vl:4b')
+    : env.AI_SERVICE_URL && env.AI_SERVICE_TOKEN ? new HttpAiAdapter(env.AI_SERVICE_URL, env.AI_SERVICE_TOKEN) : new MockAiAdapter();
   if (prod && ai instanceof MockAiAdapter) throw new Error('AI service must be configured in production');
   return {
     kyc: new MockKycAdapter(), sms: new MockSmsAdapter(), email: new MockEmailAdapter(), ai,
