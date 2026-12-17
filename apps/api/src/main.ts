@@ -27,3 +27,5 @@ async function bootstrap() {
   await app.listen(config.port);
 }
 bootstrap();
+
+// ai-checklist-v2: reload after the adapters package changed

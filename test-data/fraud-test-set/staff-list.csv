@@ -1,0 +1,21 @@
+﻿employee_id,name_en,name_bn,date_of_birth,nid,mobile,email,department,certificate_level,issuer,roll_no,registration_no,passing_year,result
+G-01,Ariful Islam,,1994-10-02,1997026717,01715000000,,Credit,SSC,"Board of Intermediate and Secondary Education, Padma",175954,9990608/2008,2010,4.25
+G-02,Maliha Tabassum,,1993-09-14,1981983419,01715000001,,Credit,SSC,"Board of Intermediate and Secondary Education, Padma",538485,2171979/2007,2009,4.50
+G-03,Tanvir Ahmed,,1996-01-18,1984468605,01715000002,,HR,SSC,"Board of Intermediate and Secondary Education, Padma",705136,7655194/2010,2012,4.25
+G-04,Nusrat Jahan,,1994-02-19,1999166438,01715000003,,Credit,HSC,"Board of Intermediate and Secondary Education, Padma",698646,6175466/2008,2010,5.00
+G-05,Rakibul Hasan,,1997-10-07,1996656906,01715000004,,Credit,SSC,"Board of Intermediate and Secondary Education, Padma",674351,2053424/2011,2013,5.00
+G-06,Sharmin Akter,,1997-04-26,1986031971,01715000005,,Treasury,HSC,"Board of Intermediate and Secondary Education, Padma",714006,8603172/2011,2013,4.67
+G-07,Mahfuz Rahman,,1997-05-20,1982456213,01715000006,,HR,SSC,"Board of Intermediate and Secondary Education, Padma",650708,9306674/2011,2013,4.67
+G-08,Jannatul Ferdous,,1992-11-03,1998725914,01715000007,,IT,HSC,"Board of Intermediate and Secondary Education, Padma",259367,9203439/2006,2008,4.83
+G-09,Sabbir Hossain,,1996-02-27,1983140560,01715000008,,Retail,HSC,"Board of Intermediate and Secondary Education, Padma",723241,9332820/2010,2012,5.00
+G-10,Farzana Yasmin,,1994-11-27,1994953222,01715000009,,Retail,HSC,"Board of Intermediate and Secondary Education, Padma",866676,6194349/2008,2010,3.92
+F-01,Imtiaz Chowdhury,,1994-02-16,1981978182,01715000010,,IT,HSC,"Board of Intermediate and Secondary Education, Padma",584122,6963698/2008,2010,5.00
+F-02,Sumaiya Sultana,,1993-03-15,1993476944,01715000011,,HR,HSC,"Board of Intermediate and Secondary Education, Padma",517225,7559047/2007,2009,4.83
+F-03,Rezaul Karim,,1996-06-22,1992765491,01715000012,,IT,HSC,"Board of Intermediate and Secondary Education, Padma",676947,5671130/2010,2012,3.92
+F-04,Tahmina Begum,,1993-01-16,1999767704,01715000013,,Credit,SSC,"Board of Intermediate and Secondary Education, Padma",258647,4891590/2007,2009,5.00
+F-05,Kamrul Uddin,,1993-10-19,1990690833,01715000014,,Treasury,HSC,"Board of Intermediate and Secondary Education, Padma",252752,8028755/2007,2009,5.00
+F-06,Afsana Mim,,1993-08-21,1993436625,01715000015,,IT,SSC,"Board of Intermediate and Secondary Education, Padma",517406,7693754/2007,2009,4.83
+F-07,Shakil Alam,,1992-10-02,1983435289,01715000016,,HR,SSC,"Board of Intermediate and Secondary Education, Padma",705136,3722995/2006,2012,4.25
+F-08,Lamia Haque,,1992-10-13,1984984527,01715000017,,IT,SSC,"Board of Intermediate and Secondary Education, Padma",743550,1427833/2006,2008,4.25
+F-09,Monir Mia,,1997-08-16,1996234797,01715000018,,IT,HSC,"Board of Intermediate and Secondary Education, Padma",597183,3060950/2011,2013,4.25
+F-10,Rumana Khatun,,1994-08-27,1985416980,01715000019,,Retail,SSC,"Board of Intermediate and Secondary Education, Padma",886090,6748475/2008,2010,3.92

@@ -35,8 +35,13 @@ export function BatchActions({ batchId, hasRows }: { batchId: string; hasRows: b
       </Card>
       <Card className="p-5">
         <h2 className="mb-1 flex items-center gap-2 font-semibold"><Send className="h-4 w-4" />3. Submit</h2>
-        <p className="mb-3 text-sm text-slate-600">Locks the batch and sends each employee a Bangla/English consent link by SMS (and email if given).</p>
-        <form action={submit} onSubmit={(e) => { if (!confirm('Submit this batch and send consent links? It cannot be edited afterwards.')) e.preventDefault(); }}>
+        <p className="mb-3 text-sm text-slate-600">Locks the batch and starts the checks.</p>
+        <form action={submit} onSubmit={(e) => { if (!confirm('Submit this batch? It cannot be edited afterwards.')) e.preventDefault(); }}>
+          <label className="mb-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+            <input type="checkbox" name="consentOnFile" defaultChecked disabled={!hasRows} className="mt-0.5 h-4 w-4" />
+            <span><span className="font-medium">We already hold every employee&apos;s signed consent</span>
+              <span className="block text-xs text-slate-500">Scanned certificates are checked for fraud right away. Untick to ask each employee for consent by SMS first.</span></span>
+          </label>
           <SubmitButton className="w-full" disabled={!hasRows}>Submit batch</SubmitButton>
           {!hasRows && <NeedsList />}
           <div className="mt-3"><FormMessage state={submitState} /></div>

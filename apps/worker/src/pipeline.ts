@@ -71,7 +71,10 @@ export async function aiCheck(ctx: Ctx, caseId: string) {
   if (!doc) { log({ job: 'ai-check', caseId, waiting: 'no clean document yet' }); return; }
   if (c.certificate.checks.some((k) => k.idempotencyKey === `ai:${doc.id}`)) return; // already analysed this document
 
-  const fileUrl = `${ctx.cfg.aiFileBaseUrl}/v1/files/${signFileKey(ctx.cfg.fileUrlSecret, doc.storageKey)}`;
+  // The AI service (Docker) fetches over AI_FILE_BASE_URL; a local Ollama model is called by this worker,
+  // which reaches the API at its own address.
+  const fileBase = (process.env.AI_PROVIDER ?? '').toLowerCase() === 'ollama' ? ctx.cfg.apiPublicUrl : ctx.cfg.aiFileBaseUrl;
+  const fileUrl = `${fileBase}/v1/files/${signFileKey(ctx.cfg.fileUrlSecret, doc.storageKey)}`;
   const started = Date.now();
   const cert = c.certificate;
   const expected: AiExpectedRecord = {
@@ -102,6 +105,8 @@ export async function aiCheck(ctx: Ctx, caseId: string) {
     }
     const forced = flags.has('known_forged_template') || flags.has('duplicate_document');
     if (decision) {
+      // the final verdict (after comparing with the staff list) replaces the model's own verdict flag
+      for (const f of [...flags]) if (f.startsWith('ai_verdict_')) flags.delete(f);
       for (const f of decision.flags) flags.add(f);
       flags.add(`ai_confidence_${decision.confidence}`);
     }
@@ -141,21 +146,33 @@ const digits = (s?: string | null) => (s ?? '').replace(/\D/g, '');
 const firstNumber = (s?: string | null) => { const m = (s ?? '').match(/\d+(\.\d+)?/); return m ? Number(m[0]) : NaN; };
 
 /** Compare what the AI model read on the certificate with the staff-list record — in code, not by the model. */
-function compareWithRecord(d: AiDecision, e: AiExpectedRecord): AiDecision & { flags: string[] } {
+export function compareWithRecord(d: AiDecision, e: AiExpectedRecord): AiDecision & { flags: string[] } {
   const x = d.extracted;
   const mismatches: string[] = [];
+  const details: string[] = [];
+  let otherPerson = false;
   if (!x.name) mismatches.push('name_not_read');
-  else if (nameSimilarity(x.name, e.name) < 0.85) mismatches.push('name');
-  if (e.roll && digits(x.roll) && digits(x.roll) !== digits(e.roll)) mismatches.push('roll');
-  if (x.year && firstNumber(x.year) !== e.year) mismatches.push('year');
+  else {
+    const sim = nameSimilarity(x.name, e.name);
+    if (sim < 0.85) { mismatches.push('name'); details.push(`name: list "${e.name}", certificate "${x.name}"`); }
+    if (sim < 0.2) otherPerson = true; // not one name word in common
+  }
+  if (e.roll && digits(x.roll) && digits(x.roll) !== digits(e.roll)) { mismatches.push('roll'); details.push(`roll: list ${e.roll}, certificate ${x.roll}`); }
+  if (x.year && firstNumber(x.year) !== e.year) { mismatches.push('year'); details.push(`year: list ${e.year}, certificate ${x.year}`); }
   const er = firstNumber(e.result), xr = firstNumber(x.result);
-  if (!Number.isNaN(er) && !Number.isNaN(xr) && Math.abs(er - xr) > 0.01) mismatches.push('result');
+  if (!Number.isNaN(er) && !Number.isNaN(xr) && Math.abs(er - xr) > 0.01) { mismatches.push('result'); details.push(`result: list ${e.result}, certificate ${x.result}`); }
   const fieldsMatch = mismatches.length === 0;
   let { verdict, confidence, reason } = d;
-  if (verdict === 'genuine' && !fieldsMatch) {
-    // Looks real but says something different from the staff list: a person must look
+  const claimMismatch = mismatches.some((m) => ['name', 'roll', 'year', 'result'].includes(m));
+  if (verdict !== 'forged' && claimMismatch && d.confidence >= 80 && (otherPerson || mismatches.some((m) => m !== 'name'))) {
+    // The model read the certificate clearly, but it says something else than the staff list claims:
+    // someone else's certificate, or an inflated/false claim. Counted as fraud.
+    verdict = 'forged'; confidence = 80;
+    reason = `Certificate does not match the claim (${details.join('; ')}). ${otherPerson ? 'It belongs to another person. ' : ''}${reason}`;
+  } else if (verdict === 'genuine' && !fieldsMatch) {
+    // Looks real but a detail differs slightly (e.g. a name spelling): a person must look
     verdict = 'unsure'; confidence = Math.min(confidence, 50);
-    reason = `Printed details differ from the staff list (${mismatches.join(', ')}). ${reason}`;
+    reason = `Printed details differ from the staff list (${details.join('; ') || mismatches.join(', ')}). ${reason}`;
   }
   return { ...d, verdict, confidence, reason, fieldsMatch, flags: [`ai_verdict_${verdict}`, ...mismatches.map((m) => `ai_field_mismatch_${m}`)] };
 }
@@ -210,3 +227,37 @@ export async function identityCheck(ctx: Ctx, caseId: string) {
   if (done?.report) await ctx.jobs.add(QUEUES.PDF_REPORT, { orgId: c.orgId, caseId, idempotencyKey: `report:${caseId}:ai` });
   log({ job: 'identity-check', caseId });
 }
+
+// ------------------------------------------------------------ AI recovery
+
+/** After the last retry: record why the AI check failed and hand the case to a person instead of leaving it "checking". */
+export async function aiCheckGaveUp(ctx: Ctx, caseId: string, message: string) {
+  await ctx.db(async (tx) => {
+    const c = await tx.verificationCase.findUnique({ where: { id: caseId }, include: { certificate: { include: { documents: { where: { scanStatus: 'clean' }, orderBy: { uploadedAt: 'desc' }, take: 1 } } } } });
+    if (!c || c.state !== 'AI_CHECK') return;
+    const doc = c.certificate.documents[0];
+    await tx.check.create({ data: {
+      orgId: c.orgId, certificateId: c.certificateId, type: 'ai_document', status: 'flagged', score: null, flags: ['ai_check_failed'],
+      provider: process.env.AI_PROVIDER ?? 'ai', providerRef: `AI check failed: ${message}`.slice(0, 500), isMock: false,
+      idempotencyKey: `ai-failed:${doc?.id ?? c.id}:${Date.now()}`, completedAt: new Date(),
+    } });
+    await writeAudit(tx, { orgId: c.orgId, actorType: 'system', actorId: null, action: 'check.ai_failed', entityType: 'verification_case', entityId: c.id, reason: message.slice(0, 300) });
+    await transitionCase(tx, { caseId: c.id, to: 'IN_REVIEW', actor: SYSTEM, reason: 'AI check failed after retries' });
+    await refreshBatch(tx, c.id);
+  });
+  log({ job: 'ai-check', caseId, gaveUp: true });
+}
+
+/** Cases waiting in AI_CHECK with a clean document but no AI result for a while get their check queued again. */
+export async function requeueStuckAiChecks(ctx: Ctx, olderThanMs = 2 * 60_000) {
+  const stuck = await ctx.db((tx) => tx.verificationCase.findMany({
+    where: {
+      state: 'AI_CHECK', updatedAt: { lt: new Date(Date.now() - olderThanMs) },
+      certificate: { documents: { some: { scanStatus: 'clean' } }, checks: { none: { type: 'ai_document' } } },
+    },
+    select: { id: true, orgId: true }, take: 200,
+  }));
+  for (const c of stuck) await ctx.jobs.add(QUEUES.AI_CHECK, { orgId: c.orgId, caseId: c.id, idempotencyKey: `ai:${c.id}:requeue:${Math.floor(Date.now() / 600_000)}` });
+  if (stuck.length) log({ job: 'ai-requeue', cases: stuck.length });
+}
+

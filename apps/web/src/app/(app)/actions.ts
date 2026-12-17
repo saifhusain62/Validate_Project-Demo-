@@ -33,9 +33,12 @@ export async function uploadBatchZip(batchId: string, _: unknown, f: FormData): 
   if (r.ok && r.data) r.message = `${r.data.attached} scans attached${r.data.unmatched.length ? `, ${r.data.unmatched.length} not matched to an employee ID` : ''}${r.data.rejected.length ? `, ${r.data.rejected.length} rejected (type/size)` : ''}.`;
   revalidatePath(`/batches/${batchId}`); return r;
 }
-export async function submitBatch(batchId: string, _: unknown): Promise<ActionResult<{ cases: number; consentLinksSent: number }>> {
-  const r = await act(() => apiJson<{ cases: number; consentLinksSent: number }>(`/v1/batches/${batchId}/submit`, 'POST'));
-  if (r.ok && r.data) r.message = `Submitted: ${r.data.cases} cases opened, ${r.data.consentLinksSent} consent links queued for SMS.`;
+export async function submitBatch(batchId: string, _: unknown, fd?: FormData): Promise<ActionResult<{ cases: number; consentLinksSent: number; checksStarted?: number }>> {
+  const consentOnFile = fd?.get('consentOnFile') === 'on';
+  const r = await act(() => apiJson<{ cases: number; consentLinksSent: number; checksStarted?: number }>(`/v1/batches/${batchId}/submit`, 'POST', { consentOnFile }));
+  if (r.ok && r.data) r.message = consentOnFile
+    ? `Submitted: ${r.data.cases} cases opened. Fraud check started for ${r.data.checksStarted ?? 0} scanned certificate(s)${r.data.consentLinksSent ? `; ${r.data.consentLinksSent} employee(s) without a scan get an upload link` : ''}.`
+    : `Submitted: ${r.data.cases} cases opened, ${r.data.consentLinksSent} consent links queued for SMS.`;
   revalidatePath(`/batches/${batchId}`); return r;
 }
 export async function reportLink(caseId: string): Promise<ActionResult<{ url: string }>> {

@@ -1,0 +1,21 @@
+﻿employee_id,name,truth,what is wrong
+G-01,Ariful Islam,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-02,Maliha Tabassum,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-03,Tanvir Ahmed,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-04,Nusrat Jahan,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-05,Rakibul Hasan,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-06,Sharmin Akter,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-07,Mahfuz Rahman,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-08,Jannatul Ferdous,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-09,Sabbir Hossain,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+G-10,Farzana Yasmin,GENUINE,"Clean original: same fonts throughout, seal and signature present, details match the staff list"
+F-01,Imtiaz Chowdhury,FRAUD,GPA edited from 4.50 to 5.00: white patch and a different (sans-serif) font on the GPA line
+F-02,Sumaiya Sultana,FRAUD,"Holder name replaced: pasted box, bold sans font that differs from the rest, slightly off-centre"
+F-03,Rezaul Karim,FRAUD,"Exam year changed (2009 → 2012): blurred patch over the year line, publication date still shows 2009"
+F-04,Tahmina Begum,FRAUD,Claim inflated: staff list says GPA 5.00 but the certificate shows 3.25 (field mismatch)
+F-05,Kamrul Uddin,FRAUD,"Someone else's certificate: name on it is 'Abdullah Al Mamun', not the employee"
+F-06,Afsana Mim,FRAUD,No seal and no signature (printed from a template)
+F-07,Shakil Alam,FRAUD,Exact copy of G-03's scan (Tanvir Ahmed): duplicate document + name mismatch
+F-08,Lamia Haque,FRAUD,Roll number on the certificate differs from the staff list
+F-09,Monir Mia,FRAUD,"Diploma mill: unrecognised 'Global Online University', no exam, not the board in the staff list"
+F-10,Rumana Khatun,FRAUD,Cut-and-paste collage: name and GPA strips pasted at an angle with visible edges

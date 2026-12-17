@@ -2,7 +2,7 @@ import { Queue, Worker, type Job } from 'bullmq';
 import { QUEUES, redisConnection, type JobData, type QueueName } from '@validate/core';
 import { AI_DECISION_USER_ID } from '@validate/shared';
 import { createContext, log } from './context';
-import { aiCheck, identityCheck, malwareScan, refreshBatch } from './pipeline';
+import { aiCheck, aiCheckGaveUp, identityCheck, malwareScan, refreshBatch, requeueStuckAiChecks } from './pipeline';
 import { notifyRefusal, sendLink } from './notify';
 import { generateReport } from './report';
 import { scheduledTick } from './scheduled';
@@ -53,6 +53,7 @@ for (const [queue, handler] of Object.entries(handlers)) {
     // Out of retries → dead-letter queue, visible on the Relyn admin dashboard
     if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
       await deadLetter.add(queue, { ...job.data, failedQueue: queue, error: err.name } as JobData, { jobId: `dlq_${job.id}` });
+      if (queue === QUEUES.AI_CHECK && job.data.caseId) await aiCheckGaveUp(ctx, job.data.caseId, err.message).catch((e) => log({ queue, error: (e as Error).message }));
     }
   });
 }
@@ -61,6 +62,11 @@ for (const [queue, handler] of Object.entries(handlers)) {
 const scheduled = new Queue(QUEUES.SCHEDULED, { connection });
 scheduled.upsertJobScheduler('tick', { every: Number(process.env.SCHEDULER_EVERY_MS ?? 5 * 60_000) }, { name: 'tick', data: { orgId: 'system', idempotencyKey: 'tick' } })
   .then(() => log({ worker: 'started', queues: Object.keys(handlers) }));
+
+// Self-heal: re-queue AI checks that never produced a result (e.g. the model was offline or the worker restarted)
+const sweep = () => requeueStuckAiChecks(ctx).catch((e) => log({ job: 'ai-requeue', error: (e as Error).message }));
+setTimeout(sweep, 15_000);
+setInterval(sweep, 2 * 60_000);
 
 const shutdown = async () => { await ctx.jobs.close(); await ctx.prisma.$disconnect(); process.exit(0); };
 process.on('SIGTERM', shutdown);

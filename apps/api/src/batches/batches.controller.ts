@@ -63,7 +63,9 @@ export class BatchesController {
 
   @Post(':id/submit')
   @RequirePermissions('batch:create')
-  submit(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.batches.submit(u, id); }
+  submit(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() body?: { consentOnFile?: unknown }) {
+    return this.batches.submit(u, id, { consentOnFile: body?.consentOnFile === true });
+  }
 
   @Get(':id/subjects')
   @RequirePermissions('batch:read')

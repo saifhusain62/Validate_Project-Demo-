@@ -68,6 +68,9 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: 'AWAITING_CONSENT', to: 'AI_CHECK', event: 'consent_given', by: ['EMPLOYEE'],
     guard: (c) => (c.consentRecorded ? null : 'Consent record (text version, time, IP, user agent) missing') },
   { from: 'AWAITING_CONSENT', to: 'CONSENT_REFUSED', event: 'refuses', by: ['EMPLOYEE'] },
+  // The bank already holds the employee's written consent (HR confirms it at submit): checks start at once
+  { from: 'AWAITING_CONSENT', to: 'AI_CHECK', event: 'consent_on_file', by: ['HR_OPERATOR', 'ORG_ADMIN'],
+    guard: (c) => (c.consentRecorded ? null : 'Consent record missing') },
 
   { from: 'AI_CHECK', to: 'IDENTITY_CHECK', event: 'passes', by: ['SYSTEM'],
     guard: (c) => (c.aiCheck === 'passed' ? null : 'AI check has not passed') },

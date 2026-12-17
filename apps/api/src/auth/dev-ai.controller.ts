@@ -2,8 +2,9 @@ import { BadRequestException, Controller, Get, NotFoundException, Query } from '
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, normalize, sep } from 'node:path';
 import { OllamaAiAdapter } from '@validate/adapters';
+import { queueStatus, QUEUES } from '@validate/core';
 import { loadConfig } from '../common/config';
 import { Public } from './decorators';
 
@@ -17,16 +18,27 @@ import { Public } from './decorators';
 export class DevAiController {
   private readonly cfg = loadConfig();
 
+  /** Local dev only: what the AI queue is doing (waiting / running / failed with reasons). */
+  @Get('queue-status')
+  @Public()
+  async queues() {
+    if (this.cfg.auth.mode !== 'dev' || this.cfg.env === 'production') throw new NotFoundException();
+    return { aiCheck: await queueStatus(QUEUES.AI_CHECK), malwareScan: await queueStatus(QUEUES.MALWARE_SCAN), identity: await queueStatus(QUEUES.IDENTITY_CHECK) };
+  }
+
   @Get('ai-test')
   @Public()
   @Throttle({ ip: { limit: 10, ttl: 60_000 } })
   async test(@Query() q: Record<string, string | undefined>) {
     if (this.cfg.auth.mode !== 'dev' || this.cfg.env === 'production') throw new NotFoundException();
-    const dir = findUploads();
-    const file = basename(q.file ?? '');
-    if (!dir || !file || !existsSync(join(dir, file))) throw new BadRequestException(`Put the image in test-data/employee-uploads and pass ?file=<name>`);
+    // ?file=<name> in test-data/employee-uploads, or a path inside test-data such as fraud-test-set/scans/F-01.jpg
+    const root = findTestData();
+    const rel = normalize(q.file ?? '').replace(/^([/\\]|\.\.[/\\])+/, '');
+    const full = root && rel ? (rel.includes('/') || rel.includes(sep) ? join(root, rel) : join(root, 'employee-uploads', basename(rel))) : '';
+    if (!root || !full.startsWith(root + sep) || !existsSync(full)) throw new BadRequestException('Pass ?file=<image> from test-data/employee-uploads, or a path inside test-data');
+    const file = basename(full);
     const ai = new OllamaAiAdapter((process.env.OLLAMA_URL ?? 'http://localhost:11434').replace(/\/$/, ''), q.model ?? process.env.OLLAMA_MODEL ?? 'qwen3-vl:4b');
-    const bytes = readFileSync(join(dir, file));
+    const bytes = readFileSync(full);
     const contentType = /\.png$/i.test(file) ? 'image/png' : /\.pdf$/i.test(file) ? 'application/pdf' : 'image/jpeg';
     const expected = q.name ? {
       name: q.name, level: q.level ?? '', issuer: q.issuer ?? '', roll: q.roll ?? null, registration: q.reg ?? null,
@@ -37,10 +49,11 @@ export class DevAiController {
   }
 }
 
-function findUploads(): string | null {
+function findTestData(): string | null {
   for (let d = __dirname; d !== dirname(d); d = dirname(d)) {
-    const p = join(d, 'test-data', 'employee-uploads');
-    if (existsSync(p)) return p;
+    const p = join(d, 'test-data');
+    if (existsSync(join(p, 'employee-uploads')) || existsSync(join(p, 'fraud-test-set'))) return p;
   }
   return null;
 }
+

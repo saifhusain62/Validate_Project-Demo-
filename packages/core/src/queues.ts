@@ -58,3 +58,18 @@ export class JobProducer {
 
   async close() { await Promise.all([...this.queues.values()].map((q) => q.close())); }
 }
+
+/** Local dev diagnostics: how many jobs wait / run / failed on a queue, with the latest failure reasons. */
+export async function queueStatus(name: QueueName | 'dead-letter', connection: ConnectionOptions = redisConnection()) {
+  const q = new Queue(name, { connection });
+  try {
+    const counts = await q.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed', 'prioritized');
+    const failed = (await q.getFailed(0, 4)).map((j) => ({ id: j.id, caseId: (j.data as JobData)?.caseId, attempts: j.attemptsMade, reason: (j.failedReason ?? '').slice(0, 300), at: j.finishedOn ? new Date(j.finishedOn).toISOString() : null }));
+    const active = (await q.getActive(0, 2)).map((j) => ({ id: j.id, caseId: (j.data as JobData)?.caseId, startedAt: j.processedOn ? new Date(j.processedOn).toISOString() : null }));
+    const delayed = (await q.getDelayed(0, 2)).map((j) => ({ id: j.id, attempts: j.attemptsMade, reason: (j.failedReason ?? '').slice(0, 300), runsAt: new Date(j.timestamp + (j.opts.delay ?? 0)).toISOString() }));
+    const waiting = (await q.getWaiting(0, 2)).map((j) => ({ id: j.id, addedAt: new Date(j.timestamp).toISOString() }));
+    const ws = await q.getWorkers();
+    const workers = ws.map((w) => ({ name: w.name, age: w.age, idle: w.idle, addr: w.addr }));
+    return { queue: name, workers, counts, active, waiting, delayed, failed };
+  } finally { await q.close(); }
+}
