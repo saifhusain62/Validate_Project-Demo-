@@ -3,7 +3,7 @@ import { ActionForm } from '@/components/forms/action-form';
 import { Card, CardHeader, Field, Input, PageHeader, SubmitButton } from '@/components/ui';
 import { api } from '@/lib/server/api';
 import { fmtDate } from '@/lib/format';
-import { sendToPolice, uploadNidAndCheck } from '../actions';
+import { confirmManually, sendToPolice, uploadNidAndCheck } from '../actions';
 import { ExtractedExtra, KycBadge, MatchTable, NidImages, type KycDetail } from '../shared';
 import { AutoRefresh } from '../auto-refresh';
 
@@ -26,10 +26,10 @@ export default async function KycDetailPage({ params }: { params: Promise<{ id: 
 
       {banner && (
         <div className={`rounded-xl p-4 text-sm ring-1 ring-inset ${banner}`}>
-          {d.status === 'checking' && 'Reading the NID card and matching the details… this page updates by itself (about 1 minute).'}
+          {d.status === 'checking' && 'Reading the NID card and matching the details… this page updates by itself (about 30–60 seconds).'}
           {d.status === 'passed' && <><b>PASSED.</b> {d.aiReason} You can now send it to police verification.</>}
           {d.status === 'fraud' && <><b>FRAUD.</b> {d.aiReason}</>}
-          {d.status === 'unreadable' && <><b>Could not read the card.</b> {d.aiReason}</>}
+          {d.status === 'unreadable' && <><b>{d.matchResult ? 'Needs a manual check.' : 'Could not read the card.'}</b> {d.aiReason}</>}
           {d.status === 'sent_to_police' && <>Sent to police verification on {fmtDate(d.sentToPoliceAt, true)}. Waiting for the police.</>}
           {d.status === 'police_verified' && <><b>Police verified</b> on {fmtDate(d.policeAt, true)}. {d.policeNote}</>}
           {d.status === 'police_rejected' && <><b>Police rejected</b> on {fmtDate(d.policeAt, true)}. {d.policeNote}</>}
@@ -44,6 +44,13 @@ export default async function KycDetailPage({ params }: { params: Promise<{ id: 
               <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-medium">{v}</dd></div>
             ))}
           </dl>
+          {d.status === 'unreadable' && d.matchResult && !Object.values(d.matchResult).some((f) => f.state === 'mismatch') && (
+            <ActionForm action={confirmManually.bind(null, d.id)} className="space-y-3 border-t border-slate-100 p-5">
+              <p className="text-sm text-slate-600">Open the NID images and compare them with the details yourself. If name, NID number and address are the same, confirm here. Your name and note are saved in the audit log.</p>
+              <Field label="What you checked"><Input name="note" required minLength={5} placeholder="e.g. Checked the card: address matches word by word" /></Field>
+              <SubmitButton className="w-full">I checked the card — details match</SubmitButton>
+            </ActionForm>
+          )}
           {d.status === 'passed' && (
             <div className="border-t border-slate-100 p-5">
               <ActionForm action={sendToPolice.bind(null, d.id)}>
@@ -58,10 +65,9 @@ export default async function KycDetailPage({ params }: { params: Promise<{ id: 
           <NidImages d={d} />
           {canUpload && (
             <ActionForm action={uploadNidAndCheck.bind(null, d.id)} className="border-t border-slate-100 p-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`NID front${d.nidFrontUrl ? ' (replace)' : ''}`} hint="Photo or scan, JPG/PNG"><Input type="file" name="front" accept="image/*" required={!d.nidFrontUrl} /></Field>
-                <Field label={`NID back${d.nidBackUrl ? ' (replace)' : ''}`} hint="The address is on the back"><Input type="file" name="back" accept="image/*" required={!d.nidBackUrl} /></Field>
-              </div>
+              <Field label={d.nidFrontUrl ? 'Replace the NID' : 'NID card'} hint="Two pictures (front and back, any order), one picture with both sides, or one PDF scan. Hold Ctrl/⌘ to pick two files.">
+                <Input type="file" name="files" accept="image/jpeg,image/png,application/pdf" multiple required />
+              </Field>
               <SubmitButton className="mt-4">{d.nidFrontUrl ? 'Upload & check again' : 'Upload & verify'}</SubmitButton>
             </ActionForm>
           )}

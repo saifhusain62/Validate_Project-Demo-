@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
@@ -36,6 +38,14 @@ export class KycController {
   @RequirePermissions('kyc:read')
   get(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.kyc.get(u, id); }
 
+  /** One box: two pictures, one picture with both sides, or a PDF. */
+  @Post(':id/nid-files')
+  @RequirePermissions('kyc:create')
+  @UseInterceptors(FilesInterceptor('files', 2, { storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 2, fields: 10 } }))
+  uploadFiles(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string, @UploadedFiles() files?: Express.Multer.File[]) {
+    return this.kyc.uploadNidFiles(u, id, (files ?? []).filter((f) => f.buffer?.length));
+  }
+
   @Post(':id/nid')
   @RequirePermissions('kyc:create')
   @UseInterceptors(SingleFile(10 * 1024 * 1024))
@@ -46,6 +56,14 @@ export class KycController {
   @Post(':id/check')
   @RequirePermissions('kyc:create')
   check(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.kyc.check(u, id); }
+
+  @Delete(':id')
+  @RequirePermissions('kyc:create')
+  remove(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string) { return this.kyc.remove(u, id); }
+
+  @Post(':id/confirm')
+  @RequirePermissions('kyc:create')
+  confirm(@CurrentUser() u: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() b: { note?: string }) { return this.kyc.confirmManually(u, id, String(b?.note ?? '')); }
 
   @Post(':id/send-to-police')
   @RequirePermissions('kyc:send_police')

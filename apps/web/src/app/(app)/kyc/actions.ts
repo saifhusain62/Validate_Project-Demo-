@@ -14,18 +14,23 @@ export async function createKyc(_: unknown, f: FormData): Promise<ActionResult> 
   return r;
 }
 
-/** Upload the NID front/back (whichever were chosen) and start the automatic check. */
+/** Upload the NID (two pictures, one picture with both sides, or a PDF) and start the automatic check. */
 export async function uploadNidAndCheck(id: string, _: unknown, f: FormData): Promise<ActionResult> {
+  const files = f.getAll('files').filter((x): x is File => x instanceof File && x.size > 0);
   const r = await act(async () => {
-    for (const side of ['front', 'back'] as const) {
-      const file = f.get(side);
-      if (file instanceof File && file.size) {
-        const fd = new FormData(); fd.set('file', file, file.name);
-        await api(`/v1/kyc/${id}/nid?side=${side}`, { method: 'POST', body: fd });
-      }
-    }
+    if (!files.length) throw new Error('Choose the NID: two pictures (front and back), or one PDF');
+    if (files.length > 2) throw new Error('Choose at most two files: the front and the back');
+    const fd = new FormData();
+    for (const file of files) fd.append('files', file, file.name);
+    await api(`/v1/kyc/${id}/nid-files`, { method: 'POST', body: fd });
     await apiJson(`/v1/kyc/${id}/check`, 'POST', {});
-  }, 'NID uploaded — the system is reading the card and matching the details (about 1 minute).');
+  }, 'NID uploaded — the system is reading the card and matching the details (about 30–60 seconds).');
+  revalidatePath(`/kyc/${id}`);
+  return r;
+}
+
+export async function confirmManually(id: string, _: unknown, f: FormData): Promise<ActionResult> {
+  const r = await act(() => apiJson(`/v1/kyc/${id}/confirm`, 'POST', { note: str(f, 'note') }), 'Confirmed — you can now send it to police verification.');
   revalidatePath(`/kyc/${id}`);
   return r;
 }
@@ -39,5 +44,11 @@ export async function sendToPolice(id: string, _: unknown): Promise<ActionResult
 export async function policeDecide(id: string, _: unknown, f: FormData): Promise<ActionResult> {
   const r = await act(() => apiJson(`/v1/police/applications/${id}/decision`, 'POST', { decision: str(f, 'decision'), note: str(f, 'note') }), 'Decision saved.');
   revalidatePath(`/police/${id}`);
+  return r;
+}
+
+export async function deleteKyc(id: string): Promise<ActionResult> {
+  const r = await act(() => apiJson(`/v1/kyc/${id}`, 'DELETE', {}), 'Application deleted.');
+  revalidatePath('/kyc');
   return r;
 }

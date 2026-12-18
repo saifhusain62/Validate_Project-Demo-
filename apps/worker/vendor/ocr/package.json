@@ -1,0 +1,1 @@
+{"name":"validate-ocr-vendor","private":true,"description":"tesseract.js copy so OCR works before pnpm install; remove once tesseract.js is installed","dependencies":{"tesseract.js":"6"}}

@@ -5,3 +5,7 @@ K-03-front.jpg + K-03-back.jpg,Karim Hossain,1988123456,01911223346,"Flat 4B, Ho
 K-04-front.jpg + K-04-back.jpg,Sumon Ahmed,1993070011,01611223347,"House 45, Agrabad Commercial Area, Chattogram 4100",FRAUD,"NID number differs: typed ...0011, card says ...0099"
 K-05-front.jpg + K-05-back.jpg,Tahmina Akter,1995041876,01511223348,"House 3, Zindabazar, Sylhet 3100",FRAUD,"Address differs: typed Sylhet, card says Rajshahi"
 K-06-front.jpg + K-06-back.jpg,Imran Khan,1990031531,01711223349,"Road 2, Sector 7, Uttara, Dhaka 1230",FRAUD,One digit of the NID differs (…1531 vs …1581)
+B-01-front.jpg + B-01-back.jpg,ARIF HOSSAIN,1991204455667,01711000111,"গ্রাম/রাস্তা: পূর্ব কান্দি, কান্দিপাড়া, ডাকঘর: নয়ানগর - ৩৫৪০, মুরাদনগর, কুমিল্লা",PASSED,Bangla address typed exactly as on the card
+B-02-front.jpg + B-02-back.jpg,SABINA YASMIN,1994508812340,01711000112,"গ্রাম/রাস্তা: পূর্ব কান্দি, কান্দিপাড়া, ডাকঘর: নয়ানগর - ৩৫৪০, মুরাদনগর, কুমিল্লা",FRAUD,"Address differs: typed a Cumilla address, the card says Thakurgaon"
+B-01-both-sides.pdf (one PDF),ARIF HOSSAIN,1991204455667,01711000111,"গ্রাম/রাস্তা: পূর্ব কান্দি, কান্দিপাড়া, ডাকঘর: নয়ানগর - ৩৫৪০, মুরাদনগর, কুমিল্লা",PASSED,PDF with both sides inside
+B-01-one-picture.png (one picture),ARIF HOSSAIN,1991204455667,01711000111,"গ্রাম/রাস্তা: পূর্ব কান্দি, কান্দিপাড়া, ডাকঘর: নয়ানগর - ৩৫৪০, মুরাদনগর, কুমিল্লা",PASSED or manual check,One picture with both sides

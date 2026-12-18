@@ -615,6 +615,9 @@ model KycApplication {
   policeAt        DateTime? @map("police_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
+  /// Removed from the lists by an accountant (kept for the audit trail, never shown again)
+  deletedAt       DateTime? @map("deleted_at")
+  deletedBy       String?   @map("deleted_by") @db.Uuid
 
   @@index([orgId, status])
   @@index([status])

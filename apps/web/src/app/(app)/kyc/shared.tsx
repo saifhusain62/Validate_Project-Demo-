@@ -4,9 +4,9 @@ export interface KycSummary { id: string; fullName: string; nidLast4: string; st
 export interface MatchRow { typed: string; card: string; ok: boolean; score?: number; state?: 'match' | 'mismatch' | 'unsure'; reads?: string[] }
 export interface KycDetail extends KycSummary {
   nid: string; phone: string; address: string; aiModel: string | null; policeNote: string | null;
-  extracted: { nameEn: string; nameBn: string; nidNumber: string; dateOfBirth: string; fatherName: string; motherName: string; address: string; tamperingSigns: string[] } | null;
+  extracted: { nameEn: string; nameBn: string; nidNumber: string; dateOfBirth: string; fatherName: string; motherName: string; address: string; tamperingSigns: string[]; ocr?: { nid: string; nameEn: string; nameBn: string; address: string } | null } | null;
   matchResult: { name: MatchRow; nid: MatchRow; address: MatchRow } | null;
-  nidFrontUrl: string | null; nidBackUrl: string | null;
+  nidFrontUrl: string | null; nidBackUrl: string | null; nidOnePicture?: boolean;
 }
 
 export const KYC_STATUS: Record<string, { label: string; tone: 'green' | 'red' | 'amber' | 'blue' | 'slate' | 'violet' }> = {
@@ -14,7 +14,7 @@ export const KYC_STATUS: Record<string, { label: string; tone: 'green' | 'red' |
   checking: { label: 'Checking…', tone: 'blue' },
   passed: { label: 'Passed', tone: 'green' },
   fraud: { label: 'Fraud', tone: 'red' },
-  unreadable: { label: 'Unreadable — re-upload', tone: 'amber' },
+  unreadable: { label: 'Needs manual check', tone: 'amber' },
   sent_to_police: { label: 'With police', tone: 'violet' },
   police_verified: { label: 'Police verified', tone: 'green' },
   police_rejected: { label: 'Police rejected', tone: 'red' },
@@ -58,7 +58,7 @@ export function NidImages({ d }: { d: KycDetail }) {
   if (!d.nidFrontUrl && !d.nidBackUrl) return <p className="p-5 text-sm text-slate-500">No NID images uploaded yet.</p>;
   return (
     <div className="grid gap-4 p-5 md:grid-cols-2">
-      {([['Front', d.nidFrontUrl], ['Back', d.nidBackUrl]] as const).map(([side, url]) => (
+      {(d.nidOnePicture ? [['(both sides)', d.nidFrontUrl]] as const : [['Front', d.nidFrontUrl], ['Back', d.nidBackUrl]] as const).map(([side, url]) => (
         <figure key={side} className="rounded-xl border border-slate-200 bg-slate-50 p-2">
           {url ? <a href={url} target="_blank" rel="noopener"><img src={url} alt={`NID ${side.toLowerCase()}`} className="max-h-80 w-full rounded-lg object-contain" /></a>
             : <div className="flex h-40 items-center justify-center text-sm text-slate-400">not uploaded</div>}
@@ -72,12 +72,19 @@ export function NidImages({ d }: { d: KycDetail }) {
 export function ExtractedExtra({ d }: { d: KycDetail }) {
   const x = d.extracted; if (!x) return null;
   const extra = [['Name (Bangla)', x.nameBn], ['Date of birth', x.dateOfBirth], ['Father', x.fatherName], ['Mother', x.motherName]].filter(([, v]) => v);
-  if (!extra.length && !x.tamperingSigns?.length) return null;
+  if (!extra.length && !x.tamperingSigns?.length && !x.ocr) return null;
   return (
     <div className="border-t border-slate-100 px-5 py-4 text-sm">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Also read from the card</p>
       <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-2">{extra.map(([k, v]) => <div key={k} className="flex gap-2"><dt className="text-slate-500">{k}:</dt><dd>{v}</dd></div>)}</dl>
       {x.tamperingSigns?.length > 0 && <p className="mt-2 text-amber-700">AI noticed: {x.tamperingSigns.join('; ')}</p>}
+      {x.ocr && (
+        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <p className="mb-1 font-semibold uppercase tracking-wide text-slate-500">Text recognition (OCR) read</p>
+          <p>Name: {x.ocr.nameEn || '—'}{x.ocr.nameBn ? ` · ${x.ocr.nameBn}` : ''} · NID: {x.ocr.nid || '—'}</p>
+          <p>Address: {x.ocr.address || '—'}</p>
+        </div>
+      )}
     </div>
   );
 }

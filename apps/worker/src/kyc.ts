@@ -1,13 +1,13 @@
-import { Prisma } from '@validate/database';
 import { aad, signFileKey, writeAudit } from '@validate/core';
-import { readNidCard, rereadNidNumber, type NidReading } from '@validate/adapters';
+import { parseNidText, ocrText, type OcrFields } from './ocr';
+import { nidSide, readNidCard, rereadNidNumber, verifyAddressWords, type NidReading } from '@validate/adapters';
 import { nameSimilarity } from '@validate/shared';
 import { type Ctx, log } from './context';
 
 const viewKey = (k: string) => k.replace(/original\.\w+$/, 'delivered.jpg');
 
 /** Smallest photo the model can read reliably: on a smaller image the Bangla address is a few pixels tall. */
-export const MIN_NID_PX = 800;
+export const MIN_NID_PX = 800; // below this the photo is enlarged before reading (any size is accepted)
 
 // Words that only say what kind of place follows; they carry no identity (English and Bangla).
 const STOP = new Set([
@@ -67,6 +67,7 @@ export const PASS_TEXT = 0.9;    // reads almost exactly like what was typed
 export const PASS_WORDS = 0.75;  // or: the words line up
 export const FRAUD_TEXT = 0.6;   // clearly a different address / name
 export const NAME_OK = 0.85;
+export const WORDS_CONFIRM = 0.9; // share of typed address words the model must find on the card
 
 /**
  * Field-by-field decision with three outcomes:
@@ -75,15 +76,23 @@ export const NAME_OK = 0.85;
  *  - unsure: in between (small differences that may be a reading slip or a small real change) → a person checks
  * One shaky reading can never pass an application or call it fraud.
  */
-export function compareKyc(typed: { name: string; nid: string; address: string }, r: NidReading) {
-  // Name: English line, or the Bangla line when the accountant typed Bangla
+export interface AddressCheck { ratio: number; decoyHit: boolean }
+
+export function compareKyc(typed: { name: string; nid: string; address: string }, r: NidReading, wordCheck?: AddressCheck | null, ocr?: OcrFields | null) {
+  // Name: English line, or the Bangla line when the accountant typed Bangla; read by the vision model and by OCR
   const bnName = BN.test(typed.name);
-  const nameCard = bnName ? r.nameBn : r.nameEn;
-  const nameWords = nameCard ? nameSimilarity(typed.name, nameCard) : 0;
-  const nameText = nameCard ? textSimilarity(typed.name, nameCard) : 0;
-  const nameState: FieldState = !nameCard ? 'unsure'
-    : nameWords >= NAME_OK || nameText >= PASS_TEXT ? 'match'
-    : nameText < 0.75 && nameWords < 0.5 ? 'mismatch' : 'unsure';
+  const nameReads = [bnName ? r.nameBn : r.nameEn, bnName ? ocr?.nameBn : ocr?.nameEn].filter((x): x is string => !!x);
+  const nameScored = nameReads.map((x) => {
+    const words = nameSimilarity(typed.name, x), text = textSimilarity(typed.name, x);
+    return { x, score: Math.max(words, text), state: (words >= NAME_OK || text >= PASS_TEXT ? 'match' : text < 0.75 && words < 0.5 ? 'mismatch' : 'unsure') as FieldState };
+  });
+  const nameBest = [...nameScored].sort((a, b) => b.score - a.score)[0];
+  const nameCard = nameBest?.x ?? '';
+  // match if any reading matches; mismatch only if every reading clearly differs
+  const nameState: FieldState = !nameScored.length ? 'unsure'
+    : nameScored.some((n) => n.state === 'match') ? 'match'
+    : nameScored.every((n) => n.state === 'mismatch') ? 'mismatch' : 'unsure';
+  const nameWords = nameBest?.score ?? 0, nameText = 0;
 
   // NID number: digits must be identical, on both separate reads. A mismatch counts only when both reads give the same other number.
   const nidReads = [r.nidNumber, r.nidNumberRecheck].filter((x): x is string => x !== null);
@@ -93,12 +102,20 @@ export function compareKyc(typed: { name: string; nid: string; address: string }
     : 'unsure';
 
   // Address: two separate reads (both sides together, and the back alone)
-  const reads = [r.address, r.addressBack].filter((x) => x && sameScript(typed.address, x));
+  // Address: the vision model's two reads and the OCR read of the back
+  const reads = [r.address, r.addressBack, ocr?.address ?? ''].filter((x) => x && sameScript(typed.address, x));
   const scored = reads.map((x) => ({ x, words: addressScore(typed.address, x), text: textSimilarity(typed.address, x) }));
   const best = scored.reduce<(typeof scored)[number] | null>((m, c) => (!m || c.text > m.text ? c : m), null);
-  const readsAgree = reads.length === 2 && textSimilarity(reads[0]!, reads[1]!) >= 0.75;
+  // A mismatch needs two readings that agree, one of them the model's own read of the back alone (made without
+  // the OCR text), so the OCR and a model read that followed the OCR cannot confirm each other on their own
+  const indep = r.addressBack && sameScript(typed.address, r.addressBack) ? r.addressBack : '';
+  const others = [r.address, ocr?.address ?? ''].filter((x) => x && sameScript(typed.address, x));
+  const readsAgree = !!indep && others.some((y) => textSimilarity(indep, y) >= 0.75);
+  // The word-by-word check (with decoys) can confirm an address the model could not copy perfectly; it is only
+  // trusted when the model rejected every decoy and the copied text is at least roughly the same address.
+  const wordsConfirm = !!wordCheck && !wordCheck.decoyHit && wordCheck.ratio >= WORDS_CONFIRM && (best?.text ?? 0) >= 0.6;
   const addrState: FieldState = !best ? 'unsure'
-    : scored.some((c) => c.text >= PASS_TEXT || (c.words >= PASS_WORDS && c.text >= 0.8)) ? 'match'
+    : scored.some((c) => c.text >= PASS_TEXT || (c.words >= PASS_WORDS && c.text >= 0.8)) || wordsConfirm ? 'match'
     : readsAgree && scored.every((c) => c.text < FRAUD_TEXT) ? 'mismatch' : 'unsure';
   const addrScore = Math.round((best?.text ?? 0) * 100);
 
@@ -117,8 +134,8 @@ export function compareKyc(typed: { name: string; nid: string; address: string }
   else if (bad.length) {
     status = 'fraud';
     const why = bad.map((k) => k === 'name' ? `name (typed "${m.name.typed}", card "${m.name.card}")`
-      : k === 'nid' ? `NID number (typed ${m.nid.typed}, card ${m.nid.card} — read twice)`
-      : `address (card: "${m.address.card}" — read twice, ${addrScore}% similar)`);
+      : k === 'nid' ? `NID number (typed ${m.nid.typed}, card ${m.nid.card} — confirmed by two separate readings)`
+      : `address (card: "${m.address.card}" — confirmed by two separate readings, ${addrScore}% similar)`);
     reason = `Does not match the NID card: ${why.join('; ')}.`;
   } else if (unsure.length) {
     status = 'unreadable';
@@ -142,7 +159,7 @@ export function jpegSize(b: Buffer): { w: number; h: number } | null {
 /** Worker job: read the NID card images and compare them with what the accountant typed. */
 export async function kycCheck(ctx: Ctx, kycId: string) {
   const a = await ctx.db((tx) => tx.kycApplication.findUnique({ where: { id: kycId } }));
-  if (!a || a.status !== 'checking' || !a.nidFrontKey || !a.nidBackKey) return;
+  if (!a || a.deletedAt || a.status !== 'checking' || !a.nidFrontKey || !a.nidBackKey) return;
   const base = (process.env.OLLAMA_URL ?? 'http://localhost:11434').replace(/\/$/, '');
   const model = process.env.OLLAMA_MODEL ?? 'qwen3-vl:4b';
   const max = Number(process.env.KYC_IMAGE_MAX_PX ?? 1280) || 1280;
@@ -151,35 +168,84 @@ export async function kycCheck(ctx: Ctx, kycId: string) {
     if (!res.ok) throw new Error(`Could not read the NID image (HTTP ${res.status})`);
     return Buffer.from(await res.arrayBuffer());
   };
-  // front, back, and the top 60% of the back (where the address is) for the separate address read
-  const [front, back, backTop] = await Promise.all([get(a.nidFrontKey, `max=${max}`), get(a.nidBackKey, `max=${max}`), get(a.nidBackKey, `max=${max}&top=60`)]);
-  const images = [front, back];
+  // One picture with both sides (same key twice), or two pictures in any order.
+  // up=1: small photos (screenshots) are enlarged and sharpened first; top=60: the address part on its own.
+  const keys = a.nidFrontKey === a.nidBackKey ? [a.nidFrontKey] : [a.nidFrontKey, a.nidBackKey];
+  let images = await Promise.all(keys.map((k) => get(k, `max=${max}&up=1`)));
+  let tops = keys.length > 1 ? await Promise.all(keys.map((k) => get(k, `max=${max}&top=60&up=1`))) : undefined;
   const typed = { name: a.fullName, nid: ctx.crypto.decrypt(a.nidEnc, aad.kycNid(a.orgId)), address: a.address };
 
-  // Too small to read safely → ask for better photos instead of guessing
-  const small = images.map((b, i) => ({ side: i ? 'back' : 'front', s: jpegSize(b) })).filter(({ s }) => s && Math.max(s.w, s.h) < MIN_NID_PX);
-  if (small.length) {
-    const reason = `The NID photo is too small to read safely (${small.map(({ side, s }) => `${side} ${s!.w}×${s!.h} px`).join(', ')}). Upload clear photos of both sides, at least ${MIN_NID_PX} px wide.`;
-    await ctx.db(async (tx) => {
-      await tx.kycApplication.update({ where: { id: kycId }, data: { status: 'unreadable', aiReason: reason, checkedAt: new Date(), matchResult: Prisma.DbNull, extracted: Prisma.DbNull } });
-      await writeAudit(tx, { orgId: a.orgId, actorType: 'system', actorId: null, action: 'kyc.check_unreadable', entityType: 'kyc_application', entityId: kycId, after: { status: 'unreadable', tooSmall: true } });
-    });
-    log({ job: 'kyc-check', kycId, status: 'unreadable', tooSmall: true });
-    return;
+  // Two pictures in any order: find the front (face photo, no address) before reading anything
+  let swapped = false, knownOrder = false;
+  if (images.length === 2) {
+    const [s0, s1] = (await Promise.all(images.map((img) => nidSide(base, model, img)))) as [Awaited<ReturnType<typeof nidSide>>, Awaited<ReturnType<typeof nidSide>>];
+    const frontScore = (x: typeof s0) => (x.portrait ? 2 : 0) - (x.address ? 1 : 0) - (x.barcode ? 1 : 0);
+    if (frontScore(s0) !== frontScore(s1)) { knownOrder = true; swapped = frontScore(s1) > frontScore(s0); }
+    if (swapped) { images = [images[1]!, images[0]!]; tops = tops && [tops[1]!, tops[0]!]; }
   }
+  // OCR (Tesseract) on clean black-and-white copies, in the same front/back order
+  const ocrImgs = await Promise.all(keys.map((k) => get(k, 'ocr=1')));
+  if (swapped) ocrImgs.reverse();
+  // 1) OCR first: its text goes to the vision model as a starting point, so the model does not have to
+  //    copy Bangla letter by letter from pixels (where it makes mistakes)
+  const t0 = Date.now();
+  let ocrTexts = await Promise.all(ocrImgs.map((b) => ocrText(b).catch((e) => { log({ ocr: 'error', error: (e as Error).message }); return null; })));
+  const ocrMs = Date.now() - t0;
+  // 2) the vision model reads the card, with the OCR text alongside
+  const reading = await readNidCard(base, model, images, 240_000, tops, knownOrder, ocrTexts.every((t) => t !== null) ? (ocrTexts as string[]) : undefined);
+  if (!knownOrder && reading.frontIndex === 1) swapped = true;
+  const front = images[reading.frontIndex]!, back = images[images.length > 1 ? 1 - reading.frontIndex : 0]!;
+  if (!knownOrder && reading.frontIndex === 1) ocrTexts = [...ocrTexts].reverse();
+  // 3) the OCR text on its own, as a separate reading
+  const ocr = ocrTexts[0] === null ? null : parseNidText(ocrTexts[0] ?? '', ocrTexts[1] ?? ocrTexts[0] ?? '');
 
-  const reading = await readNidCard(base, model, images, 240_000, backTop);
-  // Before calling a number mismatch fraud (or trusting a match), read the number again from the front alone
-  reading.nidNumberRecheck = await rereadNidNumber(base, model, images[0]!);
-  const { status, reason, match } = compareKyc(typed, reading);
+  // NID number: read again from the front alone; if the two reads differ, a third read decides (2 of 3)
+  // NID number: OCR and the vision model vote; when they do not agree the model reads the front again (up to twice).
+  // The number with 2 votes wins; no winner means "not read clearly".
+  const reads = [ocr?.nid ?? '', reading.nidNumber];
+  const winner = () => reads.find((x, i) => x && reads.findIndex((y, j) => j !== i && y === x) >= 0);
+  if (!winner()) reads.push(await rereadNidNumber(base, model, front));
+  if (!winner()) reads.push(await rereadNidNumber(base, model, front));
+  const majority = winner();
+  if (majority) { reading.nidNumber = majority; reading.nidNumberRecheck = majority; } else reading.nidNumberRecheck = reads[1]!;
+
+  let result = compareKyc(typed, reading, null, ocr);
+  // Address not confirmed by copying: ask word by word (with decoy place names) before handing it to a person
+  let wordCheck: AddressCheck | null = null;
+  if (result.match.address.state === 'unsure' && (reading.address || reading.addressBack)) {
+    const words = [...new Set(tokens(typed.address))].slice(0, 12);
+    const decoys = pickDecoys(typed.address, [reading.address, reading.addressBack, ocr?.address ?? ''].join(' '));
+    const v = words.length >= 2 ? await verifyAddressWords(base, model, back, words, decoys).catch(() => null) : null;
+    if (v) {
+      wordCheck = { ratio: words.filter((w) => v.present[w]).length / words.length, decoyHit: v.decoyHit };
+      result = compareKyc(typed, reading, wordCheck, ocr);
+      // Tell the person checking by hand which typed words the model could not find on the card
+      const missing = words.filter((w) => !v.present[w]);
+      if (result.match.address.state === 'unsure' && missing.length && !v.decoyHit) result.reason += ` Check these words of the address on the card: ${missing.join(', ')}.`;
+    }
+  }
+  const { status, reason, match } = result;
   await ctx.db(async (tx) => {
     await tx.kycApplication.update({ where: { id: kycId }, data: {
-      status, aiReason: reason, aiModel: model, checkedAt: new Date(), matchResult: match as object,
-      extracted: { nameEn: reading.nameEn, nameBn: reading.nameBn, nidNumber: reading.nidNumber, dateOfBirth: reading.dateOfBirth, fatherName: '', motherName: '', address: reading.address, addressBack: reading.addressBack, nidNumberRecheck: reading.nidNumberRecheck, tamperingSigns: [] },
+      status, aiReason: reason, aiModel: model, checkedAt: new Date(), matchResult: { ...match, wordCheck } as object,
+      // keep front/back the right way round for the screens
+      ...(keys.length > 1 && swapped ? { nidFrontKey: a.nidBackKey, nidBackKey: a.nidFrontKey } : {}),
+      extracted: { nameEn: reading.nameEn, nameBn: reading.nameBn, nidNumber: reading.nidNumber, dateOfBirth: reading.dateOfBirth, fatherName: '', motherName: '', address: reading.address, addressBack: reading.addressBack, nidReads: reads, ocr: ocr && { nid: ocr.nid, nameEn: ocr.nameEn, nameBn: ocr.nameBn, address: ocr.address }, tamperingSigns: [] },
     } });
-    await writeAudit(tx, { orgId: a.orgId, actorType: 'system', actorId: null, action: `kyc.check_${status}`, entityType: 'kyc_application', entityId: kycId, after: { status, name: match.name.state, nid: match.nid.state, address: match.address.state, ms: reading.ms } });
+    await writeAudit(tx, { orgId: a.orgId, actorType: 'system', actorId: null, action: `kyc.check_${status}`, entityType: 'kyc_application', entityId: kycId, after: { status, name: match.name.state, nid: match.nid.state, address: match.address.state, wordCheck, ocr: !!ocr, ocrMs, ms: reading.ms } });
   });
   log({ job: 'kyc-check', kycId, status, ms: reading.ms });
+}
+
+// Real district names used as decoys in the word-by-word address check
+const DECOYS_BN = ['রাজশাহী', 'সিলেট', 'বরিশাল', 'রংপুর', 'খুলনা', 'ময়মনসিংহ', 'নোয়াখালী', 'দিনাজপুর', 'পটুয়াখালী', 'সাতক্ষীরা', 'গাইবান্ধা', 'চাঁদপুর', 'নেত্রকোনা', 'বগুড়া'];
+const DECOYS_EN = ['Rajshahi', 'Sylhet', 'Barishal', 'Rangpur', 'Khulna', 'Mymensingh', 'Noakhali', 'Dinajpur', 'Patuakhali', 'Satkhira', 'Gaibandha', 'Chandpur', 'Netrokona', 'Bogura'];
+/** Two decoy words that are not (and do not look like) any word typed or read. */
+export function pickDecoys(typed: string, read: string): string[] {
+  const seen = [...tokens(typed), ...tokens(read)];
+  const pool = (BN.test(typed) ? DECOYS_BN : DECOYS_EN).filter((d) => { const t = normText(d); return !seen.some((w) => w === t || levenshtein(w, t) <= 2); });
+  const start = (typed.length * 7) % Math.max(1, pool.length);
+  return [pool[start % pool.length]!, pool[(start + 5) % pool.length]!].filter((x, i, arr) => x && arr.indexOf(x) === i);
 }
 
 /** After the last retry: tell the accountant instead of leaving it "checking". */

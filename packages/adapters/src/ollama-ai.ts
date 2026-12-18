@@ -142,6 +142,8 @@ export interface NidReading {
   address: string; addressBack: string;
   /** NID number from a second, separate read of the front only (null when not needed). */
   nidNumberRecheck: string | null;
+  /** Which of the given images is the front (0 or 1); the other one is the back. */
+  frontIndex: number;
   tamperingSigns: string[]; model: string; ms: number;
 }
 
@@ -150,6 +152,7 @@ const NID_SCHEMA = {
   type: 'object',
   properties: {
     is_id_card: { type: 'boolean' }, readable: { type: 'boolean' },
+    front_image: { type: 'integer', enum: [1, 2] },
     name_en: str, name_bn: str, nid_number: str, date_of_birth: str, address: str,
     // No free-text "tampering" list: the 4B model rambles in it (300+ tokens, ~10 s) and the decision is made from the field match.
   },
@@ -171,7 +174,9 @@ export function skipThinking(model: string) {
 
 const COPY_RULE = 'Copy text EXACTLY as printed, in the same script: Bangla stays Bangla (বাংলা), English stays English. Never translate, transliterate, guess or fill in. If you cannot read it clearly, return an empty string.';
 export const NID_PROMPT = [
-  'Image 1 is the FRONT and image 2 is the BACK of a Bangladeshi national ID (NID) card.',
+  'These images show a Bangladeshi national ID (NID) card: the FRONT (photo, name, ID NO) and the BACK (ঠিকানা / address, barcode).',
+  'There may be two images in any order, or one image with both sides.',
+  '- front_image: 1 if the first image is the front, 2 if the second image is the front (1 when there is only one image)',
   COPY_RULE,
   '- name_en: the holder name in English (the "Name:" line on the front)',
   '- name_bn: the holder name in Bangla (the "নাম:" line on the front)',
@@ -231,24 +236,92 @@ export const digitsOnly = (v: unknown) => clean(v).replace(/[০-৯]/g, (d) => 
  * Read a national ID card with the local vision model: one read of both sides, plus a separate read of the
  * back for the address, so a single misread cannot decide the result. Comparing is done by the caller.
  */
-export async function readNidCard(baseUrl: string, model: string, images: Buffer[], timeoutMs = 240_000, addressImage?: Buffer): Promise<NidReading> {
+export async function readNidCard(baseUrl: string, model: string, images: Buffer[], timeoutMs = 240_000, addressImages?: Buffer[], knownOrder = false, ocrTexts?: string[]): Promise<NidReading> {
   const started = Date.now();
-  const [front, back] = images as [Buffer, Buffer];
-  const main = await nidChat(baseUrl, model, [front, back], NID_PROMPT, timeoutMs);
+  const main = await nidChat(baseUrl, model, images.slice(0, 2), ocrTexts?.length ? withOcr(NID_PROMPT, ocrTexts) : NID_PROMPT, timeoutMs);
   const o = parseFields(main.content, ['is_id_card', 'readable', 'name_en', 'name_bn', 'nid_number', 'date_of_birth', 'address']);
+  const frontIndex = !knownOrder && images.length > 1 && Number(o.front_image) === 2 ? 1 : 0;
+  const backIndex = images.length > 1 ? 1 - frontIndex : 0;
   // Second read: the address part of the back on its own (bigger text), when the caller has it
-  const addr = await nidChat(baseUrl, model, [addressImage ?? back], NID_ADDRESS_PROMPT, timeoutMs, 200, ADDRESS_SCHEMA);
+  const addrImg = addressImages?.[backIndex] ?? images[backIndex]!;
+  const addr = await nidChat(baseUrl, model, [addrImg], NID_ADDRESS_PROMPT, timeoutMs, 200, ADDRESS_SCHEMA);
   const ab = parseFields(addr.content, ['address']);
   return {
     isIdCard: o.is_id_card !== false, readable: o.readable !== false,
-    nameEn: clean(o.name_en), nameBn: clean(o.name_bn), nidNumber: digitsOnly(o.nid_number), dateOfBirth: clean(o.date_of_birth),
-    fatherName: '', motherName: '', address: clean(o.address), addressBack: clean(ab.address), nidNumberRecheck: null,
+    nameEn: clean(o.name_en), nameBn: clean(o.name_bn), nidNumber: plausibleNid(digitsOnly(o.nid_number)) ? digitsOnly(o.nid_number) : '', dateOfBirth: clean(o.date_of_birth),
+    fatherName: '', motherName: '', address: clean(o.address), addressBack: clean(ab.address), nidNumberRecheck: null, frontIndex,
     tamperingSigns: [], model, ms: Date.now() - started,
   };
+}
+
+/**
+ * Word-by-word check of the typed address against the card. Comparing is easier for the model than copying
+ * Bangla letter by letter, but a model can also just say "yes" to everything: decoy words (place names that are
+ * NOT in the typed address) are mixed in, and if the model says a decoy is on the card its answer is not trusted.
+ * Returns null when the answer cannot be trusted.
+ */
+export async function verifyAddressWords(baseUrl: string, model: string, back: Buffer, words: string[], decoys: string[], timeoutMs = 120_000): Promise<{ present: Record<string, boolean>; decoyHit: boolean } | null> {
+  const all = [...words, ...decoys].map((w, i) => ({ w, k: `w${i + 1}` }));
+  // shuffle so the decoys are not always last
+  for (let i = all.length - 1; i > 0; i--) { const j = (i * 7 + 3) % (i + 1); [all[i], all[j]] = [all[j]!, all[i]!]; }
+  const schema = { type: 'object', properties: Object.fromEntries(all.map(({ k }) => [k, { type: 'boolean' }])), required: all.map(({ k }) => k), additionalProperties: false };
+  const prompt = [
+    'This is the back of a Bangladeshi national ID card. Look at the address printed after "ঠিকানা:".',
+    'For each word below, answer true only if that word (same place name, same digits) is printed in the address. Small spelling differences in vowel signs are fine; a different place name or a different number is false.',
+    ...all.map(({ w, k }) => `${k}: ${w}`),
+    'Answer with JSON only.',
+  ].join('\n');
+  const r = await nidChat(baseUrl, model, [back], prompt, timeoutMs, 40 + all.length * 12, schema);
+  let o: Record<string, unknown>;
+  try { o = JSON.parse(r.content); } catch { return null; }
+  const decoyHit = all.some(({ w, k }) => decoys.includes(w) && o[k] === true);
+  return { present: Object.fromEntries(all.filter(({ w }) => words.includes(w)).map(({ w, k }) => [w, o[k] === true])), decoyHit };
+}
+
+const SIDE_SCHEMA = { type: 'object', properties: { portrait_photo: { type: 'boolean' }, barcode: { type: 'boolean' }, address_label: { type: 'boolean' } }, required: ['portrait_photo', 'barcode', 'address_label'], additionalProperties: false };
+/**
+ * Which side of an NID card a picture shows. Easy questions for the model (is there a face? a barcode? the word ঠিকানা?),
+ * so front and back are not mixed up when two pictures come in any order.
+ */
+export async function nidSide(baseUrl: string, model: string, image: Buffer, timeoutMs = 120_000): Promise<{ portrait: boolean; barcode: boolean; address: boolean }> {
+  const r = await nidChat(baseUrl, model, [image], [
+    'This picture shows one or both sides of a Bangladeshi national ID card.',
+    '- portrait_photo: is there a photo of a person\'s face on it?',
+    '- barcode: is there a barcode?',
+    '- address_label: is the word "ঠিকানা" (address) printed on it?',
+    'Answer with JSON only.',
+  ].join('\n'), timeoutMs, 40, SIDE_SCHEMA);
+  const o = parseFields(r.content, ['portrait_photo', 'barcode', 'address_label']);
+  return { portrait: o.portrait_photo === true, barcode: o.barcode === true, address: o.address_label === true };
+}
+
+/** A number a model invents when it sees none (1234567890…, 0000…) or a length no NID has: treat as not read. */
+export function plausibleNid(n: string): boolean {
+  if (![10, 13, 17].includes(n.length)) return false;
+  if (/^(\d)\1+$/.test(n)) return false;
+  return !'12345678901234567890'.includes(n) && !'98765432109876543210'.includes(n);
+}
+
+/**
+ * Add the OCR text of each picture to a prompt. The model gets the letters from the OCR (which copies print
+ * exactly but does not understand the card) and uses the image to put them in the right fields and fix OCR slips.
+ */
+export function withOcr(prompt: string, ocrTexts: string[]): string {
+  const blocks = ocrTexts.map((t, i) => `--- OCR text of image ${i + 1} ---\n${t.replace(/\n{2,}/g, '\n').trim().slice(0, 1500) || '(nothing recognised)'}`);
+  return [
+    prompt.replace(/\nAnswer with JSON only\.$/, ''),
+    '',
+    'Text recognition (OCR) has already read the images. It copies printed letters and digits exactly, but it can drop or confuse a few characters and can miss red or faint print:',
+    ...blocks,
+    '--- end of OCR text ---',
+    'Use the OCR text for the exact spelling. Where the OCR text and the image disagree, follow the image. Never add words that are in neither.',
+    'Answer with JSON only.',
+  ].join('\n');
 }
 
 /** Second, separate read of the NID number from the front only; used before calling a number mismatch fraud. */
 export async function rereadNidNumber(baseUrl: string, model: string, front: Buffer, timeoutMs = 120_000): Promise<string> {
   const r = await nidChat(baseUrl, model, [front], NID_NUMBER_PROMPT, timeoutMs, 60, NUMBER_SCHEMA);
-  return digitsOnly(parseFields(r.content, ['nid_number']).nid_number);
+  const n = digitsOnly(parseFields(r.content, ['nid_number']).nid_number);
+  return plausibleNid(n) ? n : '';
 }

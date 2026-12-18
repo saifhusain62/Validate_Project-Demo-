@@ -6,6 +6,9 @@ import { fmtDate } from '@/lib/format';
 import { createKyc } from './actions';
 import { KycBadge, type KycSummary } from './shared';
 import { AutoRefresh } from './auto-refresh';
+import { DeleteKycButton } from './delete-button';
+
+const LOCKED = ['checking', 'sent_to_police', 'police_verified', 'police_rejected'];
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +54,7 @@ export default async function KycPage({ searchParams }: { searchParams: Promise<
             ))}
           </nav>
           <div className="mt-3">
-            <Table head={['Customer', 'NID', 'Result', 'Why', 'Created']} empty="No applications yet — fill in the form to start.">
+            <Table head={['Customer', 'NID', 'Result', 'Why', 'Created', '']} empty="No applications yet — fill in the form to start.">
               {data.items.map((a) => (
                 <tr key={a.id} className="hover:bg-slate-50">
                   <Td><Link href={`/kyc/${a.id}`} className="font-medium text-brand-600 hover:underline">{a.fullName}</Link></Td>
@@ -59,6 +62,9 @@ export default async function KycPage({ searchParams }: { searchParams: Promise<
                   <Td><KycBadge status={a.status} /></Td>
                   <Td className="max-w-xs text-xs text-slate-600"><span className="line-clamp-2" title={a.aiReason ?? ''}>{a.aiReason ?? '—'}</span></Td>
                   <Td className="text-xs text-slate-500">{fmtDate(a.createdAt, true)}</Td>
+                  <Td className="w-10 text-right">{LOCKED.includes(a.status)
+                    ? <span className="text-xs text-slate-300" title={a.status === 'checking' ? 'Wait for the check to finish' : 'With the police — cannot be deleted'}>—</span>
+                    : <DeleteKycButton id={a.id} name={a.fullName} />}</Td>
                 </tr>
               ))}
             </Table>

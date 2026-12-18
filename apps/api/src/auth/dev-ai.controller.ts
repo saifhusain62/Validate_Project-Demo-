@@ -47,7 +47,7 @@ export class DevAiController {
     const model = q.model ?? process.env.OLLAMA_MODEL ?? 'qwen3-vl:4b';
     const t = Number(q.top ?? 60);
     const backTop = t >= 20 && t < 100 ? await (async () => { const b = sharp(readFileSync(pick(q.back))).rotate(); const { width = 0, height = 0 } = await sharp(await b.toBuffer()).metadata(); return sharp(await sharp(readFileSync(pick(q.back))).rotate().toBuffer()).extract({ left: 0, top: 0, width, height: Math.round(height * t / 100) }).resize(max, max, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer(); })() : undefined;
-    const reading = await readNidCard(base, model, images, 240_000, backTop);
+    const reading = await readNidCard(base, model, images, 240_000, backTop ? [images[0]!, backTop] : undefined);
     const t1 = Date.now();
     reading.nidNumberRecheck = await rereadNidNumber(base, model, images[0]!);
     return { max, resizeMs, readMs: reading.ms, recheckMs: Date.now() - t1, reading };
