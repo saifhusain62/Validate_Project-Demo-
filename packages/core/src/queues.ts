@@ -6,6 +6,7 @@ export const QUEUES = {
   IDENTITY_CHECK: 'identity-check',
   NOTIFICATION: 'notification',
   PDF_REPORT: 'pdf-report',
+  KYC_CHECK: 'kyc-check', // new-customer NID check (accountant module)
   SCHEDULED: 'scheduled', // repeatable: SLA timer, consent reminders, follow-ups, retention
   DEAD_LETTER: 'dead-letter',
 } as const;
@@ -17,6 +18,7 @@ export interface JobData {
   caseId?: string;
   documentId?: string;
   consentLinkId?: string;
+  kycId?: string;
   kind?: string;
   idempotencyKey: string;
 }

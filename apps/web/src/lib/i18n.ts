@@ -2,7 +2,7 @@ export type Lang = 'en' | 'bn';
 
 export const dict = {
   en: {
-    dashboard: 'Dashboard', cases: 'Case Queue', batch: 'Batches', employees: 'Employees',
+    dashboard: 'Dashboard', kyc: 'New Customers', police: 'Police Verification', cases: 'Case Queue', batch: 'Batches', employees: 'Employees',
     reports: 'Reports', qr: 'QR Verification', audit: 'Audit Logs', billing: 'Billing & Usage',
     organization: 'Organization', settings: 'Settings', analyst: 'Analyst Console', issuers: 'Issuer Requests',
     welcome: 'Welcome back', subtitle: "Here's what's happening with your verification platform today.",
@@ -19,7 +19,7 @@ export const dict = {
     learnMore: 'Learn More', demo: 'Demo data', comingSoon: 'This module is scheduled for', signOut: 'Sign out', platform: 'Platform overview', yourOrg: 'Your organisation',
   },
   bn: {
-    dashboard: 'ড্যাশবোর্ড', cases: 'কেস কিউ', batch: 'ব্যাচ', employees: 'কর্মী',
+    dashboard: 'ড্যাশবোর্ড', kyc: 'নতুন গ্রাহক', police: 'পুলিশ ভেরিফিকেশন', cases: 'কেস কিউ', batch: 'ব্যাচ', employees: 'কর্মী',
     reports: 'রিপোর্ট', qr: 'QR যাচাই', audit: 'অডিট লগ', billing: 'বিলিং ও ব্যবহার',
     organization: 'প্রতিষ্ঠান', settings: 'সেটিংস', analyst: 'অ্যানালিস্ট কনসোল', issuers: 'ইস্যুয়ার অনুরোধ',
     welcome: 'স্বাগতম', subtitle: 'আজ আপনার যাচাই প্ল্যাটফর্মে যা ঘটছে।',

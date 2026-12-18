@@ -1,0 +1,7 @@
+﻿card files,Full name,NID number,Phone,Address,Expected,Why
+K-01-front.jpg + K-01-back.jpg,Rahim Uddin,1990514201,01711223344,"House 12, Road 5, Dhanmondi, Dhaka 1205",PASSED,Everything matches
+K-02-front.jpg + K-02-back.jpg,Nusrat Jahan,1992345678123,01811223345,"Village Kashipur, Post Office Kashipur, Upazila Sadar, Barishal",PASSED,Everything matches (13-digit NID)
+K-03-front.jpg + K-03-back.jpg,Karim Hossain,1988123456,01911223346,"Flat 4B, House 7, Road 11, Banani, Dhaka 1213",FRAUD,"Name differs: typed Karim Hossain, card says Abdul Malek"
+K-04-front.jpg + K-04-back.jpg,Sumon Ahmed,1993070011,01611223347,"House 45, Agrabad Commercial Area, Chattogram 4100",FRAUD,"NID number differs: typed ...0011, card says ...0099"
+K-05-front.jpg + K-05-back.jpg,Tahmina Akter,1995041876,01511223348,"House 3, Zindabazar, Sylhet 3100",FRAUD,"Address differs: typed Sylhet, card says Rajshahi"
+K-06-front.jpg + K-06-back.jpg,Imran Khan,1990031531,01711223349,"Road 2, Sector 7, Uttara, Dhaka 1230",FRAUD,One digit of the NID differs (…1531 vs …1581)

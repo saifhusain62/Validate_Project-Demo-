@@ -29,7 +29,7 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'batches','subjects','consent_links','certificates','documents','checks',
-    'verification_cases','issuer_requests','evidence','reports','usage_records','invoices'
+    'verification_cases','issuer_requests','evidence','reports','usage_records','invoices','kyc_applications'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);

@@ -85,7 +85,7 @@ export class OllamaAiAdapter implements AiAdapter {
       body: JSON.stringify({
         model: this.model, stream: false, think: false, format: SCHEMA, keep_alive: '30m',
         options: { temperature: 0, num_ctx: 8192 },
-        messages: [{ role: 'user', content: prompt, images: [bytes.toString('base64')] }],
+        messages: [{ role: 'user', content: prompt, images: [bytes.toString('base64')] }, ...skipThinking(this.model)],
       }),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
@@ -131,4 +131,124 @@ export class OllamaAiAdapter implements AiAdapter {
     const score = verdict === 'forged' ? Math.max(conf, 80) : verdict === 'genuine' ? Math.max(0, 100 - conf) : 70;
     return { ...base, score: Math.min(100, score), flags, quality: 'ok' as const, decision };
   }
+}
+
+// ------------------------------------------------------------ NID card reading (new-customer KYC)
+
+export interface NidReading {
+  isIdCard: boolean; readable: boolean;
+  nameEn: string; nameBn: string; nidNumber: string; dateOfBirth: string; fatherName: string; motherName: string;
+  /** Address from the first read (both sides) and from a second, separate read of the back only. */
+  address: string; addressBack: string;
+  /** NID number from a second, separate read of the front only (null when not needed). */
+  nidNumberRecheck: string | null;
+  tamperingSigns: string[]; model: string; ms: number;
+}
+
+const str = { type: 'string' } as const;
+const NID_SCHEMA = {
+  type: 'object',
+  properties: {
+    is_id_card: { type: 'boolean' }, readable: { type: 'boolean' },
+    name_en: str, name_bn: str, nid_number: str, date_of_birth: str, address: str,
+    // No free-text "tampering" list: the 4B model rambles in it (300+ tokens, ~10 s) and the decision is made from the field match.
+  },
+  required: ['is_id_card', 'readable', 'name_en', 'name_bn', 'nid_number', 'address'],
+  additionalProperties: false,
+};
+const ADDRESS_SCHEMA = { type: 'object', properties: { address: str }, required: ['address'], additionalProperties: false };
+const NUMBER_SCHEMA = { type: 'object', properties: { nid_number: str }, required: ['nid_number'], additionalProperties: false };
+
+export const NID_PROMPT_VERSION = 'nid-v3';
+
+/**
+ * qwen3-vl:4b is a "thinking" model and ignores think:false: it writes hundreds of tokens of reasoning before
+ * the JSON (minutes on a laptop). Starting the answer with an empty think block makes it answer straight away.
+ */
+export function skipThinking(model: string) {
+  return /qwen3/i.test(model) ? [{ role: 'assistant', content: '<think>\n\n</think>\n\n' }] : [];
+}
+
+const COPY_RULE = 'Copy text EXACTLY as printed, in the same script: Bangla stays Bangla (বাংলা), English stays English. Never translate, transliterate, guess or fill in. If you cannot read it clearly, return an empty string.';
+export const NID_PROMPT = [
+  'Image 1 is the FRONT and image 2 is the BACK of a Bangladeshi national ID (NID) card.',
+  COPY_RULE,
+  '- name_en: the holder name in English (the "Name:" line on the front)',
+  '- name_bn: the holder name in Bangla (the "নাম:" line on the front)',
+  '- nid_number: the ID NO / NID number, digits only',
+  '- date_of_birth: as printed',
+  '- address: the full address after "ঠিকানা:" on the back, exactly as printed',
+  'is_id_card=false only if this is not an ID card at all.',
+  'Answer with JSON only.',
+].join('\n');
+export const NID_ADDRESS_PROMPT = [
+  'This is (the top part of) the BACK of a Bangladeshi national ID card. Find the line that starts with "ঠিকানা:" (Address).',
+  COPY_RULE,
+  'address: every word of that address, in order, exactly as printed (it can continue on the next line).',
+  'Answer with JSON only.',
+].join('\n');
+export const NID_NUMBER_PROMPT = [
+  'This is the FRONT of a Bangladeshi national ID card. Read the number after "ID NO" (or "NID No" / "জাতীয় পরিচয়পত্র নম্বর").',
+  'Copy the digits one by one exactly as printed. If any digit is unclear, return an empty string.',
+  'Answer with JSON only.',
+].join('\n');
+
+/** One chat call; also used by the dev nid-test endpoint to see the raw answer and timings. */
+export async function nidChat(baseUrl: string, model: string, images: Buffer[], prompt: string, timeoutMs = 240_000, numPredict = 260, format: object = NID_SCHEMA) {
+  const started = Date.now();
+  const res = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model, stream: false, think: false, format, keep_alive: '30m',
+      // Same num_ctx as the certificate check, so Ollama does not reload the model between the two; short reply.
+      options: { temperature: 0, num_ctx: 8192, num_predict: numPredict },
+      messages: [{ role: 'user', content: prompt, images: images.map((b) => b.toString('base64')) }, ...skipThinking(model)],
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const b = (await res.json()) as { message?: { content?: string }; done_reason?: string; eval_count?: number; prompt_eval_count?: number; prompt_eval_duration?: number; eval_duration?: number; load_duration?: number };
+  return {
+    content: b.message?.content ?? '', doneReason: b.done_reason ?? '', evalCount: b.eval_count ?? 0, promptTokens: b.prompt_eval_count ?? 0,
+    loadMs: Math.round((b.load_duration ?? 0) / 1e6), promptMs: Math.round((b.prompt_eval_duration ?? 0) / 1e6), genMs: Math.round((b.eval_duration ?? 0) / 1e6), ms: Date.now() - started,
+  };
+}
+
+/** Parse the model's JSON; if the answer was cut off, keep the string/boolean fields that were complete. */
+function parseFields(content: string, keys: string[]): Record<string, unknown> {
+  try { return JSON.parse(content || '{}'); } catch {
+    const field = (k: string) => content.match(new RegExp(`"${k}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|true|false)`))?.[1];
+    const o = Object.fromEntries(keys.map((k) => [k, field(k)]).filter(([, v]) => v !== undefined).map(([k, v]) => [k, JSON.parse(v!)]));
+    if (!Object.keys(o).length) throw new Error('AI model did not return JSON');
+    return o;
+  }
+}
+const clean = (v: unknown) => String(v ?? '').normalize('NFC').trim().slice(0, 400);
+/** Bangla digits → ASCII digits, everything else dropped. */
+export const digitsOnly = (v: unknown) => clean(v).replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - 0x09e6)).replace(/\D/g, '');
+
+/**
+ * Read a national ID card with the local vision model: one read of both sides, plus a separate read of the
+ * back for the address, so a single misread cannot decide the result. Comparing is done by the caller.
+ */
+export async function readNidCard(baseUrl: string, model: string, images: Buffer[], timeoutMs = 240_000, addressImage?: Buffer): Promise<NidReading> {
+  const started = Date.now();
+  const [front, back] = images as [Buffer, Buffer];
+  const main = await nidChat(baseUrl, model, [front, back], NID_PROMPT, timeoutMs);
+  const o = parseFields(main.content, ['is_id_card', 'readable', 'name_en', 'name_bn', 'nid_number', 'date_of_birth', 'address']);
+  // Second read: the address part of the back on its own (bigger text), when the caller has it
+  const addr = await nidChat(baseUrl, model, [addressImage ?? back], NID_ADDRESS_PROMPT, timeoutMs, 200, ADDRESS_SCHEMA);
+  const ab = parseFields(addr.content, ['address']);
+  return {
+    isIdCard: o.is_id_card !== false, readable: o.readable !== false,
+    nameEn: clean(o.name_en), nameBn: clean(o.name_bn), nidNumber: digitsOnly(o.nid_number), dateOfBirth: clean(o.date_of_birth),
+    fatherName: '', motherName: '', address: clean(o.address), addressBack: clean(ab.address), nidNumberRecheck: null,
+    tamperingSigns: [], model, ms: Date.now() - started,
+  };
+}
+
+/** Second, separate read of the NID number from the front only; used before calling a number mismatch fraud. */
+export async function rereadNidNumber(baseUrl: string, model: string, front: Buffer, timeoutMs = 120_000): Promise<string> {
+  const r = await nidChat(baseUrl, model, [front], NID_NUMBER_PROMPT, timeoutMs, 60, NUMBER_SCHEMA);
+  return digitsOnly(parseFields(r.content, ['nid_number']).nid_number);
 }

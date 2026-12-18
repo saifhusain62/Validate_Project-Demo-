@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { createPrismaClient, withRelynContext } from '@validate/database';
@@ -31,9 +31,17 @@ export async function ensureDevDatabase(): Promise<void> {
   log.log(`Database ready: ${await check()}. Sign in at http://localhost:3000 with a demo account.`);
 }
 
-async function check(): Promise<'ready' | 'no-users' | 'not set up'> {
+async function check(): Promise<'ready' | 'no-users' | 'not set up' | 'out of date'> {
   const prisma = createPrismaClient();
   try {
+    // a migration shipped after the database was created → apply it (and seed any new demo users)
+    const dbPkg = findDatabasePackage();
+    if (dbPkg) {
+      const onDisk = readdirSync(join(dbPkg, 'prisma', 'migrations')).filter((m) => existsSync(join(dbPkg, 'prisma', 'migrations', m, 'migration.sql'))).length;
+      const applied = await withRelynContext(prisma, (tx) => tx.$queryRawUnsafe<{ n: number }[]>('select count(*)::int as n from "_prisma_migrations" where finished_at is not null'))
+        .then((r) => r[0]?.n ?? 0).catch(() => 0);
+      if (applied > 0 && applied < onDisk) return 'out of date';
+    }
     const n = await withRelynContext(prisma, (tx) => tx.user.count());
     return n > 0 ? 'ready' : 'no-users';
   } catch {

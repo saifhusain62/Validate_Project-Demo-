@@ -98,6 +98,8 @@ const devUsers = [
   { authUserId: '00000000-0000-4000-8000-000000000011', email: 'orgadmin@padma.example', name: 'Farhana Rahman', role: 'ORG_ADMIN', orgId: DEMO_ORG_ID },
   { authUserId: '00000000-0000-4000-8000-000000000012', email: 'hr@padma.example', name: 'Sabbir Hossain', role: 'HR_OPERATOR', orgId: DEMO_ORG_ID },
   { authUserId: '00000000-0000-4000-8000-000000000013', email: 'auditor@padma.example', name: 'Mahmud Karim', role: 'AUDITOR', orgId: DEMO_ORG_ID },
+  { authUserId: '00000000-0000-4000-8000-000000000014', email: 'accountant@padma.example', name: 'Rafiq Accountant', role: 'ACCOUNTANT', orgId: DEMO_ORG_ID },
+  { authUserId: '00000000-0000-4000-8000-000000000021', email: 'police@validate.local', name: 'SI Kamal (Police)', role: 'POLICE', orgId: null },
 ] as const;
 
 async function main() {

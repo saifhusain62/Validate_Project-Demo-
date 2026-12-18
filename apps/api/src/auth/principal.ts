@@ -1,4 +1,4 @@
-import { MFA_REQUIRED_ROLES, RELYN_ROLES, ROLES, type Role } from '@validate/shared';
+import { MFA_REQUIRED_ROLES, ORGLESS_ROLES, ROLES, type Role } from '@validate/shared';
 
 export interface Principal {
   authUserId: string;
@@ -23,7 +23,7 @@ export function principalFromClaims(claims: Record<string, unknown>, opts: { req
   if (role === 'EMPLOYEE') throw new PrincipalError('Employees use consent links, not accounts');
 
   const org = typeof claims.org_id === 'string' && claims.org_id ? claims.org_id : null;
-  const relyn = RELYN_ROLES.includes(role);
+  const relyn = ORGLESS_ROLES.includes(role);
   if (!relyn && !org) throw new PrincipalError('Customer user without organization');
   if (relyn && org) throw new PrincipalError('Relyn staff must not be bound to an organization');
 

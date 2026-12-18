@@ -8,6 +8,8 @@ const DEMO = [
   ['orgadmin@padma.example', 'Org admin'],
   ['hr@padma.example', 'HR operator'],
   ['auditor@padma.example', 'Auditor'],
+  ['accountant@padma.example', 'Accountant (new customers)'],
+  ['police@validate.local', 'Police verification'],
 ] as const;
 
 export function LoginForm() {

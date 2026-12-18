@@ -2,6 +2,7 @@ import { Queue, Worker, type Job } from 'bullmq';
 import { QUEUES, redisConnection, type JobData, type QueueName } from '@validate/core';
 import { AI_DECISION_USER_ID } from '@validate/shared';
 import { createContext, log } from './context';
+import { kycCheck, kycGaveUp } from './kyc';
 import { aiCheck, aiCheckGaveUp, identityCheck, malwareScan, refreshBatch, requeueStuckAiChecks } from './pipeline';
 import { notifyRefusal, sendLink } from './notify';
 import { generateReport } from './report';
@@ -25,11 +26,24 @@ const deadLetter = new Queue(QUEUES.DEAD_LETTER, { connection });
  * (AI, KYC, SMS, email, storage scans, PDF). Handlers are idempotent: checks,
  * reports and usage records have unique keys, so a retried job cannot double-write.
  */
+// A customer is waiting at the desk for a KYC check, while certificate batches can wait a little.
+// The local model answers one request at a time, so certificate AI jobs hold back while a KYC check is queued.
+const kycQueue = new Queue(QUEUES.KYC_CHECK, { connection });
+async function waitForKyc() {
+  const until = Date.now() + 10 * 60_000;
+  while (Date.now() < until) {
+    const c = await kycQueue.getJobCounts('waiting', 'active', 'prioritized').catch(() => ({} as Record<string, number>));
+    if (!((c.waiting ?? 0) + (c.active ?? 0) + (c.prioritized ?? 0))) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 const handlers: Record<Exclude<QueueName, 'dead-letter'>, (job: Job<JobData>) => Promise<void>> = {
   [QUEUES.MALWARE_SCAN]: (j) => malwareScan(ctx, j.data.documentId!),
-  [QUEUES.AI_CHECK]: (j) => aiCheck(ctx, j.data.caseId!),
+  [QUEUES.AI_CHECK]: async (j) => { await waitForKyc(); await aiCheck(ctx, j.data.caseId!); },
   [QUEUES.IDENTITY_CHECK]: (j) => identityCheck(ctx, j.data.caseId!),
   [QUEUES.PDF_REPORT]: (j) => generateReport(ctx, j.data.caseId!),
+  [QUEUES.KYC_CHECK]: (j) => kycCheck(ctx, j.data.kycId!),
   [QUEUES.SCHEDULED]: () => scheduledTick(ctx),
   [QUEUES.NOTIFICATION]: async (j) => {
     const k = j.data.kind;
@@ -42,7 +56,7 @@ const handlers: Record<Exclude<QueueName, 'dead-letter'>, (job: Job<JobData>) =>
 for (const [queue, handler] of Object.entries(handlers)) {
   // A local AI model reads one certificate at a time and can take a minute: run AI jobs one by one
   // with a long lock so a slow answer is not mistaken for a stalled job and run twice.
-  const isAi = queue === QUEUES.AI_CHECK;
+  const isAi = queue === QUEUES.AI_CHECK || queue === QUEUES.KYC_CHECK;
   const w = new Worker<JobData>(queue, handler, {
     connection,
     concurrency: queue === QUEUES.SCHEDULED || isAi ? 1 : 4,
@@ -54,6 +68,7 @@ for (const [queue, handler] of Object.entries(handlers)) {
     if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
       await deadLetter.add(queue, { ...job.data, failedQueue: queue, error: err.name } as JobData, { jobId: `dlq_${job.id}` });
       if (queue === QUEUES.AI_CHECK && job.data.caseId) await aiCheckGaveUp(ctx, job.data.caseId, err.message).catch((e) => log({ queue, error: (e as Error).message }));
+      if (queue === QUEUES.KYC_CHECK && job.data.kycId) await kycGaveUp(ctx, job.data.kycId, err.message).catch((e) => log({ queue, error: (e as Error).message }));
     }
   });
 }

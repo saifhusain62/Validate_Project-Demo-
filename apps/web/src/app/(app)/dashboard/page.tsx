@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { KpiCard } from '@/components/dashboard/kpi-card';
 import { OverviewDonut } from '@/components/dashboard/overview-donut';
 import { TrendChart } from '@/components/dashboard/trend-chart';
@@ -23,6 +24,10 @@ interface Summary {
 const spark = (t: Summary['trend'], k: 'total' | 'verified') => t.map((x) => x[k]);
 
 export default async function DashboardPage() {
+  // accountants and police have their own start page
+  const me = await api<{ role: string }>('/v1/me');
+  if (me.role === 'ACCOUNTANT') redirect('/kyc');
+  if (me.role === 'POLICE') redirect('/police');
   const [d, s] = await Promise.all([api<Summary>('/v1/dashboard/summary'), readSession()]);
   const t = dict[(await cookies()).get('lang')?.value === 'bn' ? 'bn' : 'en'];
   const flat = d.trend.map(() => 0);

@@ -1,3 +1,4 @@
+import { KycModule } from './kyc/kyc.module';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -28,7 +29,7 @@ import { ipTracker, userOrTokenTracker } from './common/user-throttler.guard';
       { name: 'user', ttl: 60_000, limit: 60, getTracker: userOrTokenTracker },
       { name: 'ip', ttl: 60_000, limit: 300, getTracker: ipTracker },
     ]),
-    PrismaModule, InfraModule, AuditModule, AuthModule, CasesModule, OpsModule, UsersModule, BatchesModule, ConsentModule, AdminModule,
+    PrismaModule, InfraModule, AuditModule, AuthModule, CasesModule, OpsModule, UsersModule, BatchesModule, ConsentModule, AdminModule, KycModule,
   ],
   controllers: [HealthController, FilesController, VerifyController, CustomerController, DashboardController, WebhooksController],
   providers: [

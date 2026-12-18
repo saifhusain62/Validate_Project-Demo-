@@ -39,6 +39,8 @@ enum Role {
   AUDITOR
   ANALYST
   RELYN_ADMIN
+  ACCOUNTANT
+  POLICE
 }
 
 enum UserStatus {
@@ -572,4 +574,49 @@ model FraudPattern {
 
   @@index([type])
   @@map("fraud_patterns")
+}
+
+// --------------------- New-customer KYC (account opening) ---------------------
+
+enum KycStatus {
+  draft           // details entered, NID not uploaded yet
+  checking        // NID images uploaded, the AI is reading them
+  passed          // name, NID number and address all match the NID card
+  fraud           // at least one of them does not match
+  unreadable      // the AI could not read the card — upload a clearer photo
+  sent_to_police  // accountant handed it to police verification
+  police_verified
+  police_rejected
+}
+
+/// A bank's new customer: details typed by an accountant, checked against the NID card,
+/// then optionally verified by the police. NID and phone are encrypted like subjects.
+model KycApplication {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String    @map("org_id") @db.Uuid
+  createdBy       String    @map("created_by") @db.Uuid
+  fullName        String    @map("full_name")
+  nidEnc          Bytes     @map("nid_enc")
+  nidLast4        String    @map("nid_last4")
+  phoneEnc        Bytes     @map("phone_enc")
+  address         String
+  status          KycStatus @default(draft)
+  nidFrontKey     String?   @map("nid_front_key")
+  nidBackKey      String?   @map("nid_back_key")
+  extracted       Json?
+  matchResult     Json?     @map("match_result")
+  aiReason        String?   @map("ai_reason")
+  aiModel         String?   @map("ai_model")
+  checkedAt       DateTime? @map("checked_at")
+  sentToPoliceBy  String?   @map("sent_to_police_by") @db.Uuid
+  sentToPoliceAt  DateTime? @map("sent_to_police_at")
+  policeBy        String?   @map("police_by") @db.Uuid
+  policeNote      String?   @map("police_note")
+  policeAt        DateTime? @map("police_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([orgId, status])
+  @@index([status])
+  @@map("kyc_applications")
 }

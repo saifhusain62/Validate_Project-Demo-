@@ -10,7 +10,7 @@ import type { Principal } from './principal';
 export type Scope = { kind: 'tenant'; orgId: string } | { kind: 'relyn' };
 
 export function scopeOf(user: Principal): Scope {
-  if (user.role === 'ANALYST' || user.role === 'RELYN_ADMIN') return { kind: 'relyn' };
+  if (user.role === 'ANALYST' || user.role === 'RELYN_ADMIN' || user.role === 'POLICE') return { kind: 'relyn' }; // police: only via /police endpoints
   if (!user.orgId) throw new Error('Customer principal without org'); // unreachable: principalFromClaims guarantees it
   return { kind: 'tenant', orgId: user.orgId };
 }

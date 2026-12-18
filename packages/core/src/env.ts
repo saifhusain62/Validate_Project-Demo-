@@ -18,4 +18,6 @@ export const aad = {
   nid: (orgId: string) => `subjects.nid:${orgId}`,
   dob: (orgId: string) => `subjects.dob:${orgId}`,
   phone: (orgId: string) => `subjects.phone:${orgId}`,
+  kycNid: (orgId: string) => `kyc_applications.nid:${orgId}`,
+  kycPhone: (orgId: string) => `kyc_applications.phone:${orgId}`,
 };
